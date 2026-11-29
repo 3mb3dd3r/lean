@@ -2,6 +2,8 @@
 //! Home, Profiles and Settings. Look and custom painting live in `theme.rs`.
 
 use crate::accounts::{self, Accounts};
+use crate::hud_preview::hud_preview;
+use crate::import;
 use crate::keys;
 use crate::launch;
 use crate::log;
@@ -10,6 +12,7 @@ use crate::paths::Paths;
 use crate::prepare::{self, Progress};
 use crate::profile::{self, Profile};
 use crate::settings::{Settings, MEM_MAX, MEM_MIN, MEM_STEP};
+use crate::backdrop;
 use crate::theme::{self, icons::Icon, white, Accent, Logo, Palette, PlayLabel, TEXT, TEXT_2, TEXT_3};
 use eframe::egui::{self, pos2, vec2, Color32, Rect, RichText, Sense, Stroke, Ui, Vec2};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -39,6 +42,7 @@ enum Dialog {
     New,
     Rename,
     Delete,
+    Import,
 }
 
 pub struct App {
@@ -69,6 +73,13 @@ pub struct App {
     logo_tried: bool,
     /// Window size (points at 100%) while not maximized; saved on exit.
     window_size: Option<[f32; 2]>,
+    /// The Windows acrylic backdrop is on, so the background is painted see-through.
+    glass: bool,
+    /// The backdrop state last asked of Windows (None before the first frame).
+    backdrop_asked: Option<bool>,
+    /// Minecraft and Lunar installs found at start, for the import.
+    found: import::Found,
+    import_choice: import::Choice,
 }
 
 /// A Microsoft sign-in running on a background thread.
@@ -102,15 +113,25 @@ struct DevShot {
 }
 
 impl App {
-    pub fn new(paths: Paths, mut settings: Settings, profiles: Vec<Profile>) -> Self {
-        let sel = profiles.iter().position(|p| p.id == settings.selected_profile).unwrap_or(0);
+    pub fn new(paths: Paths, mut settings: Settings, mut profiles: Vec<Profile>) -> Self {
+        let mut sel = profiles.iter().position(|p| p.id == settings.selected_profile).unwrap_or(0);
+        // Dev only, with LEAN_DEV_SCREENSHOT: show this profile file (kept in memory, never saved).
+        if let (Some(_), Some(file)) = (std::env::var_os("LEAN_DEV_SCREENSHOT"), std::env::var_os("LEAN_DEV_PROFILE")) {
+            if let Some(p) = std::fs::read(file).ok().and_then(|b| serde_json::from_slice::<Profile>(&b).ok()) {
+                profiles.push(p);
+                sel = profiles.len() - 1;
+            }
+        }
         let optifine_jar = prepare::find_optifine(&paths)
             .and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()));
         if optifine_jar.is_none() {
             settings.use_optifine = false;
         }
         let accounts = Accounts::load(&paths);
+        let found = import::Found::locate();
         Self {
+            import_choice: import::Choice::defaults(&found),
+            found,
             ms_name: accounts.session().map(|s| s.name),
             client_id_buf: String::new(),
             client_id_edit: false,
@@ -120,12 +141,15 @@ impl App {
             logo: None,
             logo_tried: false,
             window_size: None,
+            glass: false,
+            backdrop_asked: None,
             paths,
             settings,
             profiles,
             sel,
             tab: Tab::Home,
-            dialog: Dialog::None,
+            // Dev only: LEAN_DEV_IMPORT with LEAN_DEV_SCREENSHOT shows the import dialog in the shots.
+            dialog: if std::env::var_os("LEAN_DEV_SCREENSHOT").is_some() && std::env::var_os("LEAN_DEV_IMPORT").is_some() { Dialog::Import } else { Dialog::None },
             dialog_text: String::new(),
             key_bufs: Default::default(),
             key_buf_id: String::new(),
@@ -222,6 +246,112 @@ impl App {
         self.select(idx);
     }
 
+    fn open_import(&mut self) {
+        self.found = import::Found::locate();
+        self.import_choice = import::Choice::defaults(&self.found);
+        self.dialog = Dialog::Import;
+    }
+
+    fn run_import(&mut self) {
+        if self.save_due.is_some() {
+            self.save_profile_now();
+        }
+        let report = import::run(&self.paths, &self.found, &self.import_choice, &self.profiles, import::screen_size());
+        for p in &report.profiles {
+            match self.profiles.iter_mut().find(|x| x.id == p.id) {
+                Some(x) => *x = p.clone(),
+                None => self.profiles.push(p.clone()),
+            }
+        }
+        self.profiles.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()).then(a.id.cmp(&b.id)));
+        let select = report.select.clone().or_else(|| report.profiles.first().map(|p| p.id.clone()));
+        let current = self.profiles.get(self.sel).map(|p| p.id.clone());
+        let id = select.or(current);
+        self.sel = id.and_then(|id| self.profiles.iter().position(|p| p.id == id)).unwrap_or(0);
+        self.settings.selected_profile = self.profiles[self.sel].id.clone();
+        self.key_buf_id.clear(); // the key fields show the selected profile again
+        self.settings.import_offered = true;
+        self.save_settings();
+        if report.problems.is_empty() {
+            log::info(report.summary());
+            self.note = Some(report.summary());
+        } else {
+            self.fail(format!("{} Details are in the launcher log.", report.summary()));
+        }
+    }
+
+    fn import_dialog(&mut self, ctx: &egui::Context) {
+        let mut close = false;
+        let mut confirm = false;
+        let has_mc = self.found.minecraft.is_some();
+        let c = &mut self.import_choice;
+        // The list scrolls when the window is short, so Import and Cancel always stay in view.
+        let list_max = (ctx.screen_rect().height() - 250.0).max(120.0);
+        egui::Window::new("Import settings").collapsible(false).resizable(false).anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0]).show(ctx, |ui| {
+            ui.set_width(440.0);
+            egui::ScrollArea::vertical().max_height(list_max).auto_shrink([false, true]).show(ui, |ui| {
+                if has_mc {
+                    ui.label(RichText::new("FROM .MINECRAFT").size(11.5).color(TEXT_3));
+                    ui.checkbox(&mut c.options, "Game settings: sensitivity, keybinds, video, sound");
+                    ui.checkbox(&mut c.packs, "Resource packs (shared with .minecraft, not copied)");
+                    ui.checkbox(&mut c.servers, "Server list");
+                    ui.add_space(8.0);
+                }
+                if self.found.lunar.is_some() {
+                    ui.label(RichText::new("FROM LUNAR CLIENT").size(11.5).color(TEXT_3));
+                    if self.found.waypoints_file().is_some() {
+                        ui.checkbox(&mut c.waypoints, "Waypoints (each server's current map)");
+                    }
+                    ui.add_space(4.0);
+                    ui.label(RichText::new("Profiles").color(TEXT_2));
+                    egui::Grid::new("lunar-profiles").num_columns(2).spacing([16.0, 2.0]).show(ui, |ui| {
+                        for (i, (lp, on)) in self.found.profiles.iter().zip(c.profiles.iter_mut()).enumerate() {
+                            let label = if lp.active { format!("{} (in use)", lp.name) } else { lp.name.clone() };
+                            ui.checkbox(on, label);
+                            if i % 2 == 1 {
+                                ui.end_row();
+                            }
+                        }
+                    });
+                    ui.add_space(4.0);
+                    ui.label(RichText::new("Profiles bring each mod's on/off, HUD position and look. Fine-tune in game with Right Shift.").size(12.0).color(TEXT_3));
+                }
+            });
+            ui.add_space(6.0);
+            ui.label(RichText::new("Lean's own files that get replaced are kept as .before-import. Close Lean's game first; it saves its settings when it quits.").size(12.0).color(TEXT_3));
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                let any = c.options || c.packs || c.servers || c.waypoints || c.profiles.iter().any(|b| *b);
+                if ui.add_enabled(any, egui::Button::new(RichText::new("Import").strong())).clicked() {
+                    confirm = true;
+                }
+                if ui.button("Cancel").clicked() {
+                    close = true;
+                }
+            });
+        });
+        if confirm {
+            self.run_import();
+            close = true;
+        }
+        if close {
+            self.dialog = Dialog::None;
+        }
+    }
+
+    fn import_section(&mut self, ui: &mut Ui, p: &Palette) {
+        let found = self.found.any();
+        ui.label(if found {
+            "Bring over your sensitivity, keybinds, resource packs, servers, waypoints and Lunar profiles."
+        } else {
+            "No Minecraft or Lunar Client install was found on this PC."
+        });
+        ui.add_space(8.0);
+        if ui.add_enabled_ui(found, |ui| accent_button(ui, "Import from Lunar / Minecraft", p)).inner.clicked() {
+            self.open_import();
+        }
+    }
+
     fn ids(&self) -> Vec<String> {
         self.profiles.iter().map(|p| p.id.clone()).collect()
     }
@@ -295,13 +425,13 @@ impl App {
         self.job = Some(rx);
     }
 
-    fn set_accent(&mut self, accent: Accent) {
-        if accent == self.accent {
-            return;
-        }
+    /// Changes the accent; `save` writes launcher.json (not while the hue slider is dragged).
+    fn set_accent(&mut self, accent: Accent, save: bool) {
         self.accent = accent;
-        self.settings.accent = (accent != Accent::Red).then(|| accent.name().to_string());
-        self.save_settings();
+        self.settings.accent = (accent != Accent::RED).then(|| accent.name());
+        if save {
+            self.save_settings();
+        }
     }
 
     // ------------------------------------------------------------ account
@@ -464,6 +594,7 @@ impl App {
         let painter = ui.painter();
         painter.rect_filled(rect, 14.0, white(if resp.hovered() { 14 } else { 8 }));
         painter.rect_stroke(rect, 14.0, Stroke::new(1.0_f32, white(if resp.hovered() { 40 } else { 22 })));
+        theme::glass_edge(painter, rect, 14.0, 0.7);
         let avatar = Rect::from_min_size(pos2(rect.left() + 12.0, rect.center().y - 18.0), Vec2::splat(36.0));
         avatar_tile(painter, avatar, 9.0, p, &initials(self.ms_name.as_deref()), 13.0);
         let (name, sub) = match &self.ms_name {
@@ -563,6 +694,24 @@ impl App {
                     });
                 });
             });
+        } else if !self.settings.import_offered && self.found.any() && matches!(self.dialog, Dialog::None) {
+            ui.add_space(6.0);
+            theme::card_frame().inner_margin(egui::Margin::symmetric(14.0, 8.0)).rounding(12.0).show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.horizontal(|ui| {
+                    let what = if self.found.profiles.is_empty() { "Minecraft" } else { "Lunar Client" };
+                    ui.label(RichText::new(format!("Found your {what} settings. Bring over your sensitivity, packs and keybinds?")).color(TEXT_2));
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui.small_button("No thanks").clicked() {
+                            self.settings.import_offered = true;
+                            self.save_settings();
+                        }
+                        if ui.small_button("Import…").clicked() {
+                            self.open_import();
+                        }
+                    });
+                });
+            });
         }
     }
 
@@ -598,12 +747,12 @@ impl App {
         let busy = self.busy();
         if busy {
             let (frac, status) = self.progress.snapshot();
-            theme::progress_bar(ui, p, frac, &status, 76.0);
+            theme::progress_bar(ui, p, frac, &status, 58.0);
         } else if self.ms_name.is_none() {
-            if theme::play_button(ui, p, PlayLabel::Text("Sign in with Microsoft to play"), 76.0).clicked() {
+            if theme::play_button(ui, p, PlayLabel::Text("Sign in with Microsoft to play"), 58.0).clicked() {
                 self.tab = Tab::Settings;
             }
-        } else if theme::play_button(ui, p, PlayLabel::Play, 76.0).clicked() {
+        } else if theme::play_button(ui, p, PlayLabel::Play, 58.0).clicked() {
             let ctx = ui.ctx().clone();
             self.start_play(&ctx);
         }
@@ -731,10 +880,7 @@ impl App {
             ui.set_width(ui.available_width());
             ui.spacing_mut().item_spacing.y = 4.0;
             for (i, prof) in self.profiles.iter().enumerate() {
-                let on = [prof.toggle_sprint.enabled, prof.cps.enabled, prof.coords.enabled, prof.pot_counter.enabled, prof.waypoints.enabled]
-                    .iter()
-                    .filter(|b| **b)
-                    .count();
+                let on = prof.mods_on();
                 if list_row(ui, &prof.name, &format!("{on} on"), i == self.sel, p).clicked() {
                     clicked = Some(i);
                 }
@@ -855,10 +1001,16 @@ impl App {
                 theme::section_label(ui, "GAME");
                 self.game_section(ui);
             });
+            left.add_space(6.0);
+            theme::card_frame().show(left, |ui| {
+                ui.set_width(ui.available_width());
+                theme::section_label(ui, "IMPORT");
+                self.import_section(ui, p);
+            });
             theme::card_frame().show(right, |ui| {
                 ui.set_width(ui.available_width());
-                theme::section_label(ui, "APPEARANCE");
-                self.appearance_section(ui);
+                theme::section_label(ui, "LAUNCHER APPEARANCE");
+                self.appearance_section(ui, p);
             });
             right.add_space(6.0);
             theme::card_frame().show(right, |ui| {
@@ -869,37 +1021,71 @@ impl App {
         });
     }
 
-    fn appearance_section(&mut self, ui: &mut Ui) {
+    fn appearance_section(&mut self, ui: &mut Ui, p: &Palette) {
         ui.label("Accent");
         let gap = 10.0;
         let w = (ui.available_width() - 3.0 * gap) / 4.0;
         let mut pick = None;
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = gap;
-            for a in Accent::ALL {
+            for (label, a) in Accent::PRESETS {
                 let sp = a.palette();
-                let (rect, resp) = ui.allocate_exact_size(vec2(w, 84.0), Sense::click());
+                let (rect, resp) = ui.allocate_exact_size(vec2(w, 76.0), Sense::click());
                 let painter = ui.painter();
                 let on = a == self.accent;
-                if on {
-                    theme::glow(painter, rect, 14.0, sp.soft_glow, 24.0);
-                }
                 painter.rect_filled(rect, 14.0, white(if resp.hovered() { 12 } else { 7 }));
                 painter.rect_stroke(rect, 14.0, Stroke::new(1.0_f32, white(if on { 80 } else if resp.hovered() { 40 } else { 20 })));
-                let c = pos2(rect.center().x, rect.top() + 30.0);
-                theme::radial(painter, c, Vec2::splat(26.0), sp.glow);
-                painter.circle_filled(c, 16.0, sp.dark);
-                theme::radial(painter, c + vec2(-4.0, -5.0), Vec2::splat(15.0), sp.c);
-                painter.text(pos2(rect.center().x, rect.bottom() - 18.0), egui::Align2::CENTER_CENTER, a.label(), theme::regular(12.5), TEXT);
+                let c = pos2(rect.center().x, rect.top() + 27.0);
+                theme::radial(painter, c, Vec2::splat(24.0), sp.glow);
+                painter.circle_filled(c, 15.0, sp.dark);
+                theme::radial(painter, c + vec2(-4.0, -5.0), Vec2::splat(14.0), sp.c);
+                painter.text(pos2(rect.center().x, rect.bottom() - 15.0), egui::Align2::CENTER_CENTER, label, theme::regular(12.5), TEXT);
                 if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
                     pick = Some(a);
                 }
             }
         });
         if let Some(a) = pick {
-            self.set_accent(a);
+            self.set_accent(a, true);
         }
-        ui.label(RichText::new("Tints the background glow, active items and the Play button.").size(12.0).color(TEXT_3));
+
+        ui.add_space(10.0);
+        ui.horizontal(|ui| {
+            ui.label("Hue");
+            if let Accent::Hue(h) = self.accent {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.label(RichText::new(format!("{h}\u{b0}")).color(TEXT_2));
+                });
+            }
+        });
+        let hue = match self.accent {
+            Accent::Hue(h) => Some(h),
+            Accent::Mono => None,
+        };
+        let (picked, done) = hue_slider(ui, hue);
+        if let Some(h) = picked {
+            self.set_accent(Accent::Hue(h), done);
+        } else if done {
+            self.save_settings();
+        }
+
+        ui.add_space(12.0);
+        ui.horizontal(|ui| {
+            ui.vertical(|ui| {
+                ui.label("Glass");
+                let note = if self.settings.glass && !self.glass && self.dev_shot.is_none() {
+                    "Needs Windows 11."
+                } else {
+                    "See the desktop through the window, blurred."
+                };
+                ui.label(RichText::new(note).size(12.0).color(TEXT_3));
+            });
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if theme::switch(ui, &mut self.settings.glass, p).changed() {
+                    self.save_settings();
+                }
+            });
+        });
     }
 
     fn game_section(&mut self, ui: &mut Ui) {
@@ -1127,6 +1313,10 @@ impl App {
         if matches!(self.dialog, Dialog::None) {
             return;
         }
+        if matches!(self.dialog, Dialog::Import) {
+            self.import_dialog(ctx);
+            return;
+        }
         let title = match self.dialog {
             Dialog::New => "New profile",
             Dialog::Rename => "Rename profile",
@@ -1182,10 +1372,14 @@ impl App {
 
 impl eframe::App for App {
     fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
-        [8.0 / 255.0, 8.0 / 255.0, 10.0 / 255.0, 1.0]
+        if self.glass {
+            [0.0; 4] // the acrylic backdrop shows through
+        } else {
+            theme::BG.to_normalized_gamma_f32()
+        }
     }
 
-    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+    fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
         if self.styled_for != Some(self.accent) {
             theme::apply_style(ctx, self.accent);
             self.styled_for = Some(self.accent);
@@ -1194,6 +1388,11 @@ impl eframe::App for App {
             self.logo_tried = true;
             self.logo = Logo::load(ctx);
             ctx.options_mut(|o| o.zoom_with_keyboard = false); // the zoom follows the window size
+        }
+        let want_glass = self.settings.glass && self.dev_shot.is_none();
+        if self.backdrop_asked != Some(want_glass) {
+            self.backdrop_asked = Some(want_glass);
+            self.glass = backdrop::set(frame, want_glass) && want_glass;
         }
         let maximized = is_maximized(ctx);
         let size = fit_zoom(ctx);
@@ -1211,7 +1410,7 @@ impl eframe::App for App {
         }
         let p = self.accent.palette();
         let screen = ctx.screen_rect();
-        theme::background(&ctx.layer_painter(egui::LayerId::background()), screen, &p);
+        theme::background(&ctx.layer_painter(egui::LayerId::background()), screen, &p, self.glass);
 
         egui::SidePanel::left("nav")
             .exact_width(212.0)
@@ -1393,6 +1592,7 @@ fn nav_item(ui: &mut Ui, icon: Icon, label: &str, selected: bool, p: &Palette) -
 fn select_card(painter: &egui::Painter, rect: Rect, hovered: bool) {
     painter.rect_filled(rect, 16.0, white(if hovered { 13 } else { 9 }));
     painter.rect_stroke(rect, 16.0, Stroke::new(1.0_f32, white(if hovered { 48 } else { 26 })));
+    theme::glass_edge(painter, rect, 16.0, if hovered { 1.0 } else { 0.7 });
 }
 
 fn version_card(ui: &mut Ui, w: f32) {
@@ -1433,6 +1633,7 @@ fn feature_tile(ui: &mut Ui, w: f32, icon: Icon, name: &str, detail: &str, on: &
     painter.rect_filled(rect, 14.0, white(if resp.hovered() { 12 } else { 8 }));
     let edge = if *on { 44 } else { 20 } + if resp.hovered() { 20 } else { 0 };
     painter.rect_stroke(rect, 14.0, Stroke::new(1.0_f32, white(edge)));
+    theme::glass_edge(painter, rect, 14.0, if resp.hovered() { 1.0 } else { 0.7 });
     let icon_color = if *on { p.icon } else { TEXT_3 };
     theme::icons::paint(painter, icon, Rect::from_min_size(rect.min + vec2(16.0, 16.0), Vec2::splat(20.0)), icon_color);
     let sw = Rect::from_min_size(pos2(rect.right() - 16.0 - 36.0, rect.top() + 16.0), vec2(36.0, 20.0));
@@ -1443,6 +1644,30 @@ fn feature_tile(ui: &mut Ui, w: f32, icon: Icon, name: &str, detail: &str, on: &
     painter.galley(pos2(rect.left() + 16.0, rect.bottom() - 26.0), detail_galley, TEXT_3);
     resp.on_hover_cursor(egui::CursorIcon::PointingHand).widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::Checkbox, true, *on, name));
     changed
+}
+
+/// A rainbow track with a knob at `hue` (none for Mono). Returns the hue picked this frame and
+/// whether the pick is finished (released or clicked), which is when to save.
+fn hue_slider(ui: &mut Ui, hue: Option<u16>) -> (Option<u16>, bool) {
+    let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 24.0), Sense::click_and_drag());
+    let knob_r = 9.0;
+    let track = Rect::from_min_max(pos2(rect.left() + knob_r, rect.center().y - 4.0), pos2(rect.right() - knob_r, rect.center().y + 4.0));
+    let painter = ui.painter();
+    let bar = track.expand2(vec2(knob_r, 0.0));
+    theme::h_gradient(painter, bar, 4.0, |t| theme::hsv((t * 359.0) as u16, 0.76, 1.0));
+    painter.rect_stroke(bar, 4.0, Stroke::new(1.0_f32, white(30)));
+    let picked = resp
+        .interact_pointer_pos()
+        .filter(|_| resp.dragged() || resp.clicked())
+        .map(|pos| (((pos.x - track.left()) / track.width()).clamp(0.0, 1.0) * 359.0).round() as u16)
+        .filter(|h| Some(*h) != hue);
+    if let Some(h) = picked.or(hue) {
+        let c = pos2(track.left() + track.width() * h as f32 / 359.0, track.center().y);
+        theme::glow(painter, Rect::from_center_size(c, Vec2::splat(knob_r * 2.0)), knob_r, Color32::from_black_alpha(120), 8.0);
+        painter.circle_filled(c, knob_r, theme::hsv(h, 0.76, 1.0));
+        painter.circle_stroke(c, knob_r, Stroke::new(2.0_f32, Color32::WHITE));
+    }
+    (picked, resp.drag_stopped() || resp.clicked())
 }
 
 fn list_row(ui: &mut Ui, name: &str, meta: &str, selected: bool, p: &Palette) -> egui::Response {
@@ -1524,113 +1749,6 @@ fn chip(ui: &mut Ui, text: &str, on: &mut bool, p: &Palette) -> bool {
 
 /// A preview of the in-game HUD. Elements can be dragged; positions are percentages of the
 /// screen, as in the profile file. Returns true when anything moved.
-fn hud_preview(ui: &mut Ui, prof: &mut Profile, p: &Palette) -> bool {
-    let w = ui.available_width();
-    let (rect, _) = ui.allocate_exact_size(vec2(w, (w * 9.0 / 16.0).round()), Sense::hover());
-    // In game the font is 9 of the 240 scaled pixels on a 1080p screen; match that here.
-    let font_px = (rect.height() * 9.0 / 240.0 * 0.95).max(8.0);
-    let painter = ui.painter().clone();
-    theme::glow(&painter, rect, 16.0, Color32::from_black_alpha(120), 40.0);
-    theme::glow(&painter, rect, 16.0, theme::mul_alpha(p.soft_glow, 0.35), 24.0);
-    let horizon = rect.top() + rect.height() * 0.47;
-    let sky = Rect::from_min_max(rect.min, pos2(rect.right(), horizon));
-    let ground = Rect::from_min_max(pos2(rect.left(), horizon), rect.max);
-    painter.rect_filled(sky, egui::Rounding { nw: 16.0, ne: 16.0, sw: 0.0, se: 0.0 }, Color32::from_rgb(52, 74, 106));
-    // Light on the horizon, kept inside the sky.
-    let sky_light = painter.with_clip_rect(sky.intersect(painter.clip_rect()));
-    theme::radial(&sky_light, pos2(rect.center().x, horizon), vec2(rect.width() * 0.6, rect.height() * 0.45), Color32::from_rgba_unmultiplied(120, 160, 205, 150));
-    painter.rect_filled(ground, egui::Rounding { nw: 0.0, ne: 0.0, sw: 16.0, se: 16.0 }, Color32::from_rgb(33, 45, 30));
-    let stripes = 12;
-    for i in 0..stripes {
-        if i % 2 == 0 {
-            let x0 = ground.left() + ground.width() * i as f32 / stripes as f32;
-            let r = Rect::from_min_max(pos2(x0, horizon), pos2(x0 + ground.width() / stripes as f32, horizon + 6.0));
-            painter.rect_filled(r, 0.0, Color32::from_black_alpha(40));
-        }
-    }
-    // Crosshair and hotbar.
-    let c = rect.center();
-    painter.line_segment([c - vec2(7.0, 0.0), c + vec2(7.0, 0.0)], Stroke::new(2.0_f32, white(200)));
-    painter.line_segment([c - vec2(0.0, 7.0), c + vec2(0.0, 7.0)], Stroke::new(2.0_f32, white(200)));
-    let hb = Rect::from_center_size(pos2(c.x, rect.bottom() - rect.height() * 0.08), vec2(w * 0.44, w * 0.44 / 9.0));
-    painter.rect_filled(hb, 0.0, Color32::from_black_alpha(110));
-    painter.rect_stroke(hb, 0.0, Stroke::new(2.0_f32, Color32::from_black_alpha(160)));
-    for i in 1..9 {
-        let x = hb.left() + hb.width() * i as f32 / 9.0;
-        painter.line_segment([pos2(x, hb.top()), pos2(x, hb.bottom())], Stroke::new(1.0_f32, white(30)));
-    }
-    painter.rect_stroke(Rect::from_min_size(hb.min, vec2(hb.width() / 9.0, hb.height())).expand(1.0), 0.0, Stroke::new(2.0_f32, Color32::WHITE));
-    // A waypoint marker in the world, when waypoints are on.
-    if prof.waypoints.enabled {
-        let m = pos2(rect.left() + w * 0.64, rect.top() + rect.height() * 0.36);
-        theme::icons::paint(&painter, Icon::Pin, Rect::from_center_size(m, Vec2::splat(20.0)), p.c);
-        let label = if prof.waypoints.show_distance { "Base · 31 m" } else { "Base" };
-        painter.text(m + vec2(0.0, 18.0), egui::Align2::CENTER_CENTER, label, theme::semibold(11.0), Color32::WHITE);
-    }
-
-    let rgb = parse_hex(&prof.hud.color);
-    let color = Color32::from_rgb(rgb[0], rgb[1], rgb[2]);
-    let shadow = prof.hud.shadow;
-    let mut changed = false;
-    let elements: [(bool, String, &mut f64, &mut f64); 4] = [
-        (
-            prof.toggle_sprint.enabled,
-            if prof.toggle_sprint.show_status { "[Sprinting (Toggled)]".into() } else { "Sprinting".into() },
-            &mut prof.toggle_sprint.x,
-            &mut prof.toggle_sprint.y,
-        ),
-        (prof.cps.enabled, if prof.cps.show_right { "12 | 4 CPS".into() } else { "12 CPS".into() }, &mut prof.cps.x, &mut prof.cps.y),
-        (
-            prof.coords.enabled,
-            if prof.coords.show_direction { "X: 112  Y: 64  Z: -340  NE".into() } else { "X: 112  Y: 64  Z: -340".into() },
-            &mut prof.coords.x,
-            &mut prof.coords.y,
-        ),
-        (prof.pot_counter.enabled, "Pots: 14".into(), &mut prof.pot_counter.x, &mut prof.pot_counter.y),
-    ];
-    for (i, (enabled, text, x, y)) in elements.into_iter().enumerate() {
-        if !enabled {
-            continue;
-        }
-        let galley = painter.layout_no_wrap(text, theme::semibold(font_px), color);
-        let size = galley.size() + vec2(4.0, 0.0);
-        let max_x = ((rect.width() - size.x) / rect.width() * 100.0).max(0.0) as f64;
-        let max_y = ((rect.height() - size.y) / rect.height() * 100.0).max(0.0) as f64;
-        let pos = |x: f64, y: f64| pos2(rect.left() + (x.min(max_x) as f32) / 100.0 * rect.width(), rect.top() + (y.min(max_y) as f32) / 100.0 * rect.height());
-        let el = Rect::from_min_size(pos(*x, *y), size);
-        let resp = ui.interact(el, ui.id().with(("hud", i)), Sense::drag());
-        if resp.dragged() {
-            let d = resp.drag_delta();
-            *x = (*x + (d.x / rect.width() * 100.0) as f64).clamp(0.0, max_x);
-            *y = (*y + (d.y / rect.height() * 100.0) as f64).clamp(0.0, max_y);
-            *x = (*x * 10.0).round() / 10.0;
-            *y = (*y * 10.0).round() / 10.0;
-            changed = true;
-        }
-        let el = Rect::from_min_size(pos(*x, *y), size);
-        let active = resp.hovered() || resp.dragged();
-        if active {
-            painter.rect_filled(el, 2.0, white(26));
-            painter.rect_stroke(el, 2.0, Stroke::new(1.0_f32, white(200)));
-        }
-        let text_pos = el.min + vec2(2.0, 0.0);
-        if shadow {
-            painter.galley_with_override_text_color(text_pos + vec2(1.0, 1.0), galley.clone(), Color32::from_black_alpha(190));
-        }
-        painter.galley(text_pos, galley, color);
-        resp.on_hover_cursor(egui::CursorIcon::Grab);
-    }
-    // Hint badge.
-    let hint = "Drag to move  ·  in game: Right Shift";
-    let g = painter.layout_no_wrap(hint.into(), theme::regular(12.0), Color32::from_rgb(228, 228, 232));
-    let badge = Rect::from_min_size(pos2(rect.right() - g.size().x - 34.0, rect.top() + 12.0), g.size() + vec2(22.0, 12.0));
-    painter.rect_filled(badge, 13.0, Color32::from_rgba_unmultiplied(8, 8, 10, 170));
-    painter.rect_stroke(badge, 13.0, Stroke::new(1.0_f32, white(36)));
-    painter.galley(badge.min + vec2(11.0, 6.0), g, Color32::WHITE);
-    painter.rect_stroke(rect, 16.0, Stroke::new(1.0_f32, white(40)));
-    changed
-}
-
 fn parse_hex(s: &str) -> [u8; 3] {
     let v = u32::from_str_radix(s.trim_start_matches('#'), 16).ok().filter(|_| s.trim_start_matches('#').len() == 6);
     let v = v.unwrap_or(0xFFFFFF);

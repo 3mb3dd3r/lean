@@ -1544,6 +1544,7 @@ dependencies = [
  "dirs",
  "eframe",
  "png",
+ "raw-window-handle",
  "reqwest",
  "rfd",
  "serde",

@@ -1,8 +1,14 @@
 package lean.client.hud;
 
-import java.util.List;
+import net.minecraft.client.gui.FontRenderer;
 
-/** A block of text on the HUD whose position and on/off state live in the profile. */
+/**
+ * Something drawn on the HUD whose position, on/off state and look live in the profile.
+ *
+ * <p>Performance contract: {@link #tick()} does the work (20 times a second, only while the
+ * element is visible) and caches what to draw; {@link #width}, {@link #height} and {@link #draw}
+ * run every frame and must not allocate or scan anything.
+ */
 public interface HudElement {
     /** Profile section name, e.g. "cps". */
     String id();
@@ -10,9 +16,21 @@ public interface HudElement {
     /** Whether the profile has this element turned on. */
     boolean visible();
 
-    /** Lines to draw right now; empty when there is nothing to show. */
-    List<String> lines();
+    /** Refreshes the cached content. Called every game tick while visible. */
+    void tick();
 
-    /** Lines shown in the HUD editor, so the element can be placed even when it is empty. */
-    List<String> previewLines();
+    /** The shared look (scale, colors, background...). {@link HudRenderer} applies scale and the box. */
+    HudStyle style();
+
+    /** Size of the content in GUI pixels before scale and padding; 0 wide when there is nothing to show. */
+    int width(FontRenderer font, boolean preview);
+
+    int height(FontRenderer font, boolean preview);
+
+    /**
+     * Paints the content with its top-left corner at (x, y), in the element's own (scaled)
+     * space. {@code color} is the text color for this frame (rainbow already applied). In the
+     * HUD editor ({@code preview}) an element with nothing to show paints sample content.
+     */
+    void draw(FontRenderer font, int x, int y, int color, boolean preview);
 }

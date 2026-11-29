@@ -1,58 +1,61 @@
 package lean.client.feature;
 
 import lean.client.LeanClient;
-import lean.client.hud.HudElement;
+import lean.client.hud.TextElement;
 import net.minecraft.client.entity.EntityClientPlayerMP;
 import net.minecraft.util.MathHelper;
+import net.minecraft.world.biome.BiomeGenBase;
 
-import java.util.ArrayList;
-import java.util.Arrays;
-import java.util.Collections;
-import java.util.List;
-
-/** Block coordinates of your feet, and optionally the direction you face. */
-public final class Coords implements HudElement {
+/** Coordinates of your feet, optionally the direction you face and the biome. */
+public final class Coords extends TextElement {
     private static final String ID = "coords";
     private static final String[] FACING = {"South", "West", "North", "East"};
-
-    private final LeanClient client;
+    private static final String[] AXIS = {"+Z", "-X", "-Z", "+X"};
 
     public Coords(LeanClient client) {
-        this.client = client;
+        super(client, ID);
     }
 
     @Override
-    public String id() {
-        return ID;
-    }
-
-    @Override
-    public boolean visible() {
-        return client.profile().enabled(ID);
-    }
-
-    @Override
-    public List<String> lines() {
+    protected void collect(Lines out) {
         EntityClientPlayerMP player = client.mc().thePlayer;
-        if (player == null) {
-            return Collections.emptyList();
+        String biome = null;
+        if (client.profile().flag(ID, "showBiome", false)) {
+            BiomeGenBase b = client.mc().theWorld.getBiomeGenForCoords(MathHelper.floor_double(player.posX), MathHelper.floor_double(player.posZ));
+            biome = b != null ? b.biomeName : null;
         }
-        int x = MathHelper.floor_double(player.posX);
-        int y = MathHelper.floor_double(player.boundingBox.minY);
-        int z = MathHelper.floor_double(player.posZ);
-        List<String> lines = new ArrayList<String>(2);
-        lines.add("X: " + x + "  Y: " + y + "  Z: " + z);
+        lines(out, player.posX, player.boundingBox.minY, player.posZ, MathHelper.floor_double(player.rotationYaw * 4.0F / 360.0F + 0.5D) & 3, biome);
+    }
+
+    private void lines(Lines out, double px, double py, double pz, int facing, String biome) {
+        int decimals = Math.round(client.profile().number(ID, "decimals", 0f));
+        String x = format(px, decimals);
+        String y = format(py, decimals);
+        String z = format(pz, decimals);
+        if ("stacked".equals(client.profile().text(ID, "layout", "inline"))) {
+            out.add("X: " + x);
+            out.add("Y: " + y);
+            out.add("Z: " + z);
+        } else {
+            out.add("X: " + x + "  Y: " + y + "  Z: " + z);
+        }
         if (client.profile().flag(ID, "showDirection")) {
-            int facing = MathHelper.floor_double(player.rotationYaw * 4.0F / 360.0F + 0.5D) & 3;
-            lines.add("Facing: " + FACING[facing]);
+            out.add("Facing: " + FACING[facing] + (client.profile().flag(ID, "showAxis", false) ? " (" + AXIS[facing] + ")" : ""));
         }
-        return lines;
+        if (biome != null) {
+            out.add("Biome: " + biome);
+        }
+    }
+
+    private static String format(double v, int decimals) {
+        if (decimals <= 0) {
+            return Integer.toString(MathHelper.floor_double(v));
+        }
+        return String.format(decimals == 1 ? "%.1f" : "%.2f", v);
     }
 
     @Override
-    public List<String> previewLines() {
-        return client.profile().flag(ID, "showDirection")
-            ? Arrays.asList("X: 0  Y: 64  Z: 0", "Facing: North")
-            : Collections.singletonList("X: 0  Y: 64  Z: 0");
+    protected void sample(Lines out) {
+        lines(out, 0.5, 64, 0.5, 2, client.profile().flag(ID, "showBiome", false) ? "Plains" : null);
     }
 }

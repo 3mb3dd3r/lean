@@ -1,27 +1,23 @@
 package lean.client.feature;
 
 import lean.client.LeanClient;
-import lean.client.hud.HudElement;
+import lean.client.hud.HudStyle;
+import lean.client.hud.TextElement;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.settings.KeyBinding;
 import org.lwjgl.input.Keyboard;
 import org.lwjgl.input.Mouse;
 
-import java.util.Collections;
-import java.util.List;
-
 /**
  * Pressing the game's sprint key turns sprinting on until it is pressed again. While on, the
  * sprint key is held down for the game every tick, so all of vanilla's sprint rules still apply.
  */
-public final class ToggleSprint implements HudElement {
+public final class ToggleSprint extends TextElement {
     private static final String ID = "toggleSprint";
-    private static final List<String> STATUS = Collections.singletonList("[Sprinting (Toggled)]");
-
-    private final LeanClient client;
+    public static final String STATUS = "Sprinting (Toggled)";
 
     public ToggleSprint(LeanClient client) {
-        this.client = client;
+        super(client, ID, new HudStyle(ID, true, "square", "left"));
     }
 
     public void onSprintKey() {
@@ -37,7 +33,8 @@ public final class ToggleSprint implements HudElement {
         }
     }
 
-    public void tick() {
+    /** Holds the sprint key while toggled; runs every tick whether or not the status is shown. */
+    public void holdKey() {
         Minecraft mc = client.mc();
         if (mc.thePlayer == null || mc.currentScreen != null || !client.profile().enabled(ID) || !isToggled()) {
             return;
@@ -54,22 +51,23 @@ public final class ToggleSprint implements HudElement {
     }
 
     @Override
-    public String id() {
-        return ID;
-    }
-
-    @Override
     public boolean visible() {
         return client.profile().enabled(ID) && client.profile().flag(ID, "showStatus");
     }
 
-    @Override
-    public List<String> lines() {
-        return isToggled() ? STATUS : Collections.<String>emptyList();
+    private String status() {
+        return client.profile().text(ID, "statusText", STATUS);
     }
 
     @Override
-    public List<String> previewLines() {
-        return STATUS;
+    protected void collect(Lines out) {
+        if (isToggled()) {
+            out.add(status());
+        }
+    }
+
+    @Override
+    protected void sample(Lines out) {
+        out.add(status());
     }
 }

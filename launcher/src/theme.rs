@@ -11,7 +11,9 @@ use eframe::egui::{
 
 // ---------------------------------------------------------------- palette
 
-pub const BG: Color32 = Color32::from_rgb(8, 8, 10);
+pub const BG: Color32 = Color32::from_rgb(19, 19, 24);
+/// How much of [`BG`] covers the acrylic backdrop (1.0 would hide it).
+pub const GLASS_TINT: f32 = 0.7;
 pub const TEXT: Color32 = Color32::from_rgb(244, 244, 246);
 pub const TEXT_2: Color32 = Color32::from_rgb(161, 161, 170);
 pub const TEXT_3: Color32 = Color32::from_rgb(141, 141, 151);
@@ -24,78 +26,40 @@ pub const fn white(a: u8) -> Color32 {
     Color32::from_rgba_premultiplied(a, a, a, a)
 }
 
+/// The launcher's accent: any hue (Red, Blue and Purple are presets on the hue slider), or Mono.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Accent {
-    Red,
-    Blue,
-    Purple,
+    /// Hue in degrees, 0..360.
+    Hue(u16),
     Mono,
 }
 
 impl Accent {
-    pub const ALL: [Accent; 4] = [Accent::Red, Accent::Blue, Accent::Purple, Accent::Mono];
+    pub const RED: Accent = Accent::Hue(354);
+    pub const PRESETS: [(&'static str, Accent); 4] =
+        [("Red", Accent::RED), ("Blue", Accent::Hue(219)), ("Purple", Accent::Hue(265)), ("Mono", Accent::Mono)];
 
+    /// From `launcher.json`: a preset name or `hue:<degrees>`; red when missing or unknown.
     pub fn from_name(s: Option<&str>) -> Self {
-        match s {
-            Some("blue") => Accent::Blue,
-            Some("purple") => Accent::Purple,
-            Some("mono") => Accent::Mono,
-            _ => Accent::Red,
+        let Some(s) = s else { return Accent::RED };
+        if let Some(h) = s.strip_prefix("hue:").and_then(|h| h.trim().parse::<u16>().ok()) {
+            return Accent::Hue(h % 360);
         }
+        Self::PRESETS.iter().find(|(name, _)| name.eq_ignore_ascii_case(s)).map(|p| p.1).unwrap_or(Accent::RED)
     }
-    pub fn name(self) -> &'static str {
-        match self {
-            Accent::Red => "red",
-            Accent::Blue => "blue",
-            Accent::Purple => "purple",
-            Accent::Mono => "mono",
-        }
-    }
-    pub fn label(self) -> &'static str {
-        match self {
-            Accent::Red => "Red",
-            Accent::Blue => "Blue",
-            Accent::Purple => "Purple",
-            Accent::Mono => "Mono",
+    pub fn name(self) -> String {
+        match Self::PRESETS.iter().find(|p| p.1 == self) {
+            Some((name, _)) => name.to_lowercase(),
+            None => match self {
+                Accent::Hue(h) => format!("hue:{h}"),
+                Accent::Mono => "mono".into(),
+            },
         }
     }
     pub fn palette(self) -> Palette {
         let rgba = Color32::from_rgba_unmultiplied;
-        match self {
-            Accent::Red => Palette {
-                c: Color32::from_rgb(255, 61, 82),
-                dark: Color32::from_rgb(122, 12, 28),
-                deep: rgba(170, 16, 40, 140),
-                btn_end: Color32::from_rgb(240, 38, 63),
-                soft: rgba(255, 61, 82, 36),
-                soft_glow: rgba(255, 61, 82, 46),
-                glow: rgba(255, 61, 82, 115),
-                icon: Color32::from_rgb(255, 107, 123),
-                ink: Color32::WHITE,
-            },
-            Accent::Blue => Palette {
-                c: Color32::from_rgb(77, 141, 255),
-                dark: Color32::from_rgb(19, 48, 110),
-                deep: rgba(28, 70, 190, 140),
-                btn_end: Color32::from_rgb(47, 111, 232),
-                soft: rgba(77, 141, 255, 36),
-                soft_glow: rgba(77, 141, 255, 46),
-                glow: rgba(77, 141, 255, 115),
-                icon: Color32::from_rgb(126, 171, 255),
-                ink: Color32::WHITE,
-            },
-            Accent::Purple => Palette {
-                c: Color32::from_rgb(168, 107, 255),
-                dark: Color32::from_rgb(62, 26, 122),
-                deep: rgba(100, 40, 190, 140),
-                btn_end: Color32::from_rgb(139, 79, 240),
-                soft: rgba(168, 107, 255, 36),
-                soft_glow: rgba(168, 107, 255, 46),
-                glow: rgba(168, 107, 255, 115),
-                icon: Color32::from_rgb(196, 155, 255),
-                ink: Color32::WHITE,
-            },
-            Accent::Mono => Palette {
+        let Accent::Hue(h) = self else {
+            return Palette {
                 c: Color32::from_rgb(230, 230, 234),
                 dark: Color32::from_rgb(58, 58, 66),
                 deep: rgba(110, 110, 120, 90),
@@ -105,9 +69,43 @@ impl Accent {
                 glow: rgba(255, 255, 255, 56),
                 icon: Color32::from_rgb(230, 230, 234),
                 ink: Color32::from_rgb(11, 11, 13),
-            },
+            };
+        };
+        // Saturation and value per shade, fitted to the original red.
+        let c = hsv(h, 0.76, 1.0);
+        let alpha = |color: Color32, a: u8| rgba(color.r(), color.g(), color.b(), a);
+        // Bright hues (yellow, green, cyan) get dark text on solid accent fills.
+        let luma = 0.299 * c.r() as f32 + 0.587 * c.g() as f32 + 0.114 * c.b() as f32;
+        Palette {
+            c,
+            dark: hsv(h, 0.9, 0.48),
+            deep: alpha(hsv(h, 0.9, 0.67), 140),
+            btn_end: hsv(h, 0.84, 0.94),
+            soft: alpha(c, 36),
+            soft_glow: alpha(c, 46),
+            glow: alpha(c, 115),
+            icon: hsv(h, 0.58, 1.0),
+            ink: if luma > 170.0 { Color32::from_rgb(11, 11, 13) } else { Color32::WHITE },
         }
     }
+}
+
+/// An sRGB colour from hue (degrees), saturation and value.
+pub fn hsv(hue: u16, s: f32, v: f32) -> Color32 {
+    let h = (hue % 360) as f32 / 60.0;
+    let c = v * s;
+    let x = c * (1.0 - (h % 2.0 - 1.0).abs());
+    let (r, g, b) = match h as u8 {
+        0 => (c, x, 0.0),
+        1 => (x, c, 0.0),
+        2 => (0.0, c, x),
+        3 => (0.0, x, c),
+        4 => (x, 0.0, c),
+        _ => (c, 0.0, x),
+    };
+    let m = v - c;
+    let byte = |f: f32| ((f + m) * 255.0).round() as u8;
+    Color32::from_rgb(byte(r), byte(g), byte(b))
 }
 
 /// One accent's colours. Alpha colours are given unmultiplied above and stored premultiplied.
@@ -318,8 +316,9 @@ pub fn glow(painter: &Painter, rect: Rect, radius: f32, color: Color32, blur: f3
 }
 
 /// The window's ambient background: near black with accent light from two corners.
-pub fn background(painter: &Painter, screen: Rect, p: &Palette) {
-    painter.rect_filled(screen, 0.0, BG);
+/// With `glass` the base is see-through, so the blurred desktop behind tints the window.
+pub fn background(painter: &Painter, screen: Rect, p: &Palette, glass: bool) {
+    painter.rect_filled(screen, 0.0, if glass { mul_alpha(BG, GLASS_TINT) } else { BG });
     radial(painter, screen.left_top() + vec2(-40.0, -60.0), vec2(700.0, 520.0), mul_alpha(p.deep, 0.42));
     radial(painter, screen.right_bottom() + vec2(60.0, 80.0), vec2(600.0, 440.0), mul_alpha(p.deep, 0.36));
     radial(painter, pos2(screen.right() - 160.0, screen.top() + 30.0), vec2(420.0, 300.0), white(6));
@@ -336,6 +335,12 @@ pub fn background(painter: &Painter, screen: Rect, p: &Palette) {
     let pi = std::f32::consts::PI;
     arc(pos2(screen.right() + 420.0, screen.top() + 120.0), 700.0, 0.62 * pi, 1.12 * pi, white(12));
     arc(pos2(screen.left() - 300.0, screen.bottom() + 420.0), 620.0, 1.55 * pi, 1.95 * pi, mul_alpha(p.c, 0.12));
+}
+
+/// Light catching the top edge of a glass surface: a thin line, brightest in the middle.
+pub fn glass_edge(painter: &Painter, rect: Rect, radius: f32, strength: f32) {
+    let line = Rect::from_min_max(pos2(rect.left() + radius, rect.top() + 0.5), pos2(rect.right() - radius, rect.top() + 1.5));
+    h_gradient(painter, line, 0.0, |t| white((70.0 * strength * (t * std::f32::consts::PI).sin()) as u8));
 }
 
 /// A glass card: faint white fill, thin white outline.
@@ -360,7 +365,8 @@ pub enum PlayLabel<'a> {
     Text(&'a str),
 }
 
-/// The big Play button: a flat accent fill, with a brighter spot that follows the cursor on hover.
+/// The Play button: dark glass with a faint accent wash and an accent outline; on hover a
+/// brighter accent spot follows the cursor.
 pub fn play_button(ui: &mut Ui, p: &Palette, label: PlayLabel, height: f32) -> Response {
     let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::click());
     if !ui.is_rect_visible(rect) {
@@ -379,31 +385,34 @@ pub fn play_button(ui: &mut Ui, p: &Palette, label: PlayLabel, height: f32) -> R
     let radius = height / 2.0 - 6.0;
     let painter = ui.painter();
 
-    glow(painter, rect.shrink(6.0), radius, mul_alpha(p.glow, 0.15 + 0.3 * hover), 26.0 + 14.0 * hover);
-    // Solid base first, so the glow underneath doesn't show through.
-    painter.rect_filled(rect, radius, Color32::from_rgb(16, 16, 19));
-    // At rest one flat accent color; hovered, a soft brighter spot follows the cursor.
-    let base = lerp_color(p.dark, p.btn_end, 0.72);
+    glow(painter, rect.shrink(4.0), radius, mul_alpha(p.glow, 0.08 + 0.3 * hover), 20.0 + 12.0 * hover);
+    // Dark glass base, so the glow underneath doesn't show through.
+    painter.rect_filled(rect, radius, Color32::from_rgb(24, 24, 29));
+    painter.rect_filled(rect, radius, white(7));
+    // At rest a faint accent wash that deepens to the right; hovered, a brighter accent spot
+    // follows the cursor.
     h_gradient(painter, rect, radius, |t| {
+        let rest = 0.05 + 0.17 * t;
         let d = (t - focus) / 0.3;
-        let c = lerp_color(base, p.c, 0.85 * hover * (-d * d).exp());
-        lerp_color(c, Color32::BLACK, 0.12 * press)
+        let spot = 0.5 * (-d * d).exp();
+        mul_alpha(p.c, (rest + hover * spot) * (1.0 - 0.3 * press))
     });
     if hover > 0.0 {
         // A faint highlight right under the cursor, clipped to the button's shape.
         let x = rect.left() + focus * rect.width();
         let y = resp.hover_pos().map(|p| p.y).unwrap_or(rect.center().y).clamp(rect.top(), rect.bottom());
-        radial_in_rounded(painter, pos2(x, y), vec2(height * 1.6, height * 1.1), mul_alpha(white(30), hover), rect, radius);
+        radial_in_rounded(painter, pos2(x, y), vec2(height * 1.6, height * 1.1), mul_alpha(white(22), hover), rect, radius);
     }
-    painter.rect_stroke(rect, radius, Stroke::new(1.0_f32, white(28 + (22.0 * hover) as u8)));
+    // The accent outline.
+    painter.rect_stroke(rect, radius, Stroke::new(1.2_f32, mul_alpha(p.c, 0.6 + 0.35 * hover)));
 
     let text_color = Color32::WHITE;
     match label {
         PlayLabel::Play => {
-            let font = semibold(24.0);
+            let font = semibold(20.0);
             let galley = painter.layout_no_wrap("Play".into(), font, text_color);
-            let icon = 20.0;
-            let gap = 14.0;
+            let icon = 16.0;
+            let gap = 12.0;
             let total = icon + gap + galley.size().x;
             let left = rect.center().x - total / 2.0;
             let icon_rect = Rect::from_center_size(pos2(left + icon / 2.0, rect.center().y), Vec2::splat(icon));
@@ -411,7 +420,7 @@ pub fn play_button(ui: &mut Ui, p: &Palette, label: PlayLabel, height: f32) -> R
             painter.galley(pos2(left + icon + gap, rect.center().y - galley.size().y / 2.0), galley, text_color);
         }
         PlayLabel::Text(t) => {
-            painter.text(rect.center(), egui::Align2::CENTER_CENTER, t, semibold(19.0), text_color);
+            painter.text(rect.center(), egui::Align2::CENTER_CENTER, t, semibold(17.0), text_color);
         }
     }
     resp.on_hover_cursor(egui::CursorIcon::PointingHand)
@@ -459,7 +468,7 @@ pub fn progress_bar(ui: &mut Ui, p: &Palette, frac: f32, status: &str, height: f
     let painter = ui.painter();
     let radius = height / 2.0 - 6.0;
     glow(painter, rect.shrink(4.0), radius, p.soft_glow, 40.0);
-    painter.rect_filled(rect, radius, Color32::from_rgb(16, 16, 19));
+    painter.rect_filled(rect, radius, Color32::from_rgb(24, 24, 29));
     painter.rect_filled(rect, radius, white(9));
     painter.rect_stroke(rect, radius, Stroke::new(1.0_f32, white(34)));
     let inner = rect.shrink2(vec2(28.0, 0.0));
@@ -507,7 +516,8 @@ pub fn paint_switch(ui: &Ui, rect: Rect, on: bool, hovered: bool, id: egui::Id, 
 
 // ---------------------------------------------------------------- logo and wordmark
 
-/// The logo as two textures: its own colours (for red) and a white copy tinted for other accents.
+/// The logo as two textures: its own colours (for the red preset) and a white copy tinted for
+/// any other accent.
 pub struct Logo {
     pub original: TextureHandle,
     pub white: TextureHandle,
@@ -558,10 +568,7 @@ impl Logo {
     }
 
     pub fn paint(&self, ui: &Ui, rect: Rect, accent: Accent) {
-        let (tex, tint) = match accent {
-            Accent::Red => (&self.original, Color32::WHITE),
-            other => (&self.white, other.palette().c),
-        };
+        let (tex, tint) = if accent == Accent::RED { (&self.original, Color32::WHITE) } else { (&self.white, accent.palette().c) };
         egui::Image::new((tex.id(), rect.size())).tint(tint).paint_at(ui, rect);
     }
 }
@@ -784,5 +791,26 @@ pub mod icons {
                 line(&[(14.0, 3.0), (14.0, 8.0), (19.0, 8.0)]);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn accent_names_round_trip() {
+        assert_eq!(Accent::from_name(None), Accent::RED);
+        assert_eq!(Accent::from_name(Some("blue")), Accent::Hue(219));
+        assert_eq!(Accent::from_name(Some("mono")), Accent::Mono);
+        assert_eq!(Accent::from_name(Some("hue:120")), Accent::Hue(120));
+        assert_eq!(Accent::from_name(Some("hue:400")), Accent::Hue(40));
+        assert_eq!(Accent::from_name(Some("nonsense")), Accent::RED);
+        for a in [Accent::RED, Accent::Hue(219), Accent::Hue(265), Accent::Mono, Accent::Hue(120)] {
+            assert_eq!(Accent::from_name(Some(&a.name())), a);
+        }
+        // Yellow is bright enough for dark text on it; red keeps white.
+        assert_ne!(Accent::Hue(55).palette().ink, Color32::WHITE);
+        assert_eq!(Accent::RED.palette().ink, Color32::WHITE);
     }
 }

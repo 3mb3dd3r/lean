@@ -5,9 +5,27 @@
   "refmap": "mixins.lean.refmap.json",
   "compatibilityLevel": "JAVA_8",
   "mixins": [
+    "MixinEffectRenderer",
+    "MixinEntityPlayerSP",
     "MixinEntityRenderer",
+    "MixinEntityRendererTweaks",
+    "MixinGameSettings",
     "MixinGuiIngame",
+    "MixinGuiIngameMenu",
+    "MixinGuiNewChat",
+    "MixinImageBufferDownload",
+    "MixinItemRenderer",
     "MixinKeyBinding",
-    "MixinMinecraft"
+    "MixinMinecraft",
+    "MixinPlayerControllerMP",
+    "MixinRender",
+    "MixinRenderGlobal",
+    "MixinRenderItem",
+    "MixinRenderManager",
+    "MixinRenderPlayer",
+    "MixinRendererLivingEntity",
+    "MixinSkinManager",
+    "MixinTileEntitySkullRenderer",
+    "MixinWorld"
   ]
 }

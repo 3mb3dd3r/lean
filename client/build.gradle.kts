@@ -351,11 +351,14 @@ val runClient by tasks.registering(JavaExec::class) {
         "-XX:G1ReservePercent=20", "-XX:MaxGCPauseMillis=50", "-XX:G1HeapRegionSize=32M",
     )
     val autotest = providers.gradleProperty("autotest").map { it.toBoolean() }.orElse(false)
+    val jvmProps = providers.gradleProperty("jvmProps").orElse("")
     // Same logging config the launcher uses (Log4Shell filter, session token line dropped).
     val logConfig = layout.projectDirectory.file("../launcher/assets/log4j2-lean.xml").asFile
     jvmArgumentProviders.add(CommandLineArgumentProvider {
         listOf("-Djava.library.path=${runFiles.get().dir("natives").asFile}", "-Dlog4j.configurationFile=${logConfig.canonicalPath}") +
-            (if (autotest.get()) listOf("-Dlean.dev.autotest=true") else emptyList())
+            (if (autotest.get()) listOf("-Dlean.dev.autotest=true") else emptyList()) +
+            // -PjvmProps="-Dlean.autotest.fullscreen=true -Dlean.exclusiveFullscreen=true" for one-off checks
+            jvmProps.get().split(' ').filter { it.isNotBlank() }
     })
     val user = "Dev"
     val uuid = UUID.nameUUIDFromBytes("OfflinePlayer:$user".toByteArray()).toString().replace("-", "")

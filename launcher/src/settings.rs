@@ -20,12 +20,18 @@ pub struct Settings {
     /// Azure app (client) ID for Microsoft sign-in; `LEAN_MS_CLIENT_ID` takes precedence.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ms_client_id: Option<String>,
-    /// Launcher accent: `red` (default), `blue`, `purple` or `mono`.
+    /// Launcher accent: `red` (default), `blue`, `purple`, `mono` or `hue:<degrees>`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub accent: Option<String>,
     /// Last window size in points at 100% scale; None until the window was closed once.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub window_size: Option<[f32; 2]>,
+    /// The see-through, blurred window background (Windows 11).
+    #[serde(skip_serializing_if = "is_true")]
+    pub glass: bool,
+    /// The offer to import Minecraft and Lunar settings was answered (or the import ran).
+    #[serde(skip_serializing_if = "is_false")]
+    pub import_offered: bool,
     #[serde(flatten)]
     pub extra: Map<String, Value>,
 }
@@ -40,9 +46,19 @@ impl Default for Settings {
             ms_client_id: None,
             accent: None,
             window_size: None,
+            glass: true,
+            import_offered: false,
             extra: Map::new(),
         }
     }
+}
+
+fn is_true(b: &bool) -> bool {
+    *b
+}
+
+fn is_false(b: &bool) -> bool {
+    !*b
 }
 
 impl Settings {

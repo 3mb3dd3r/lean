@@ -1,76 +1,31 @@
 package lean.client.feature;
 
 import lean.client.LeanClient;
-import lean.client.hud.HudElement;
-import net.minecraft.client.entity.EntityClientPlayerMP;
-import net.minecraft.init.Items;
-import net.minecraft.item.ItemPotion;
-import net.minecraft.item.ItemStack;
-import net.minecraft.potion.Potion;
-import net.minecraft.potion.PotionEffect;
+import lean.client.hud.TextElement;
 
-import java.util.Collections;
-import java.util.List;
-
-/** Number of splash Instant Health potions in your inventory, recounted every tick. */
-public final class PotCounter implements HudElement {
+/** Number of splash Instant Health potions in your inventory. */
+public final class PotCounter extends TextElement {
     private static final String ID = "potCounter";
+    private final InventoryCounts counts;
 
-    private final LeanClient client;
-    private int count;
-
-    public PotCounter(LeanClient client) {
-        this.client = client;
+    public PotCounter(LeanClient client, InventoryCounts counts) {
+        super(client, ID);
+        this.counts = counts;
     }
 
-    public void tick() {
-        EntityClientPlayerMP player = client.mc().thePlayer;
-        if (player == null || !client.profile().enabled(ID)) {
-            count = 0;
-            return;
-        }
-        int total = 0;
-        for (ItemStack stack : player.inventory.mainInventory) {
-            if (isHealthSplash(stack)) {
-                total += stack.stackSize;
-            }
-        }
-        count = total;
-    }
-
-    static boolean isHealthSplash(ItemStack stack) {
-        if (stack == null || stack.getItem() != Items.potionitem || !ItemPotion.isSplash(stack.getMetadata())) {
-            return false;
-        }
-        List<?> effects = Items.potionitem.getEffects(stack);
-        if (effects == null) {
-            return false;
-        }
-        for (Object effect : effects) {
-            if (((PotionEffect) effect).getPotionID() == Potion.heal.id) {
-                return true;
-            }
-        }
-        return false;
+    private void line(Lines out, int pots) {
+        int warn = Math.round(client.profile().number(ID, "lowWarning", 0f));
+        int color = warn > 0 && pots <= warn ? client.profile().color(ID, "lowColor", 0xFFFF5555) : 0;
+        out.add(label("Pots", Integer.toString(pots)), color);
     }
 
     @Override
-    public String id() {
-        return ID;
+    protected void collect(Lines out) {
+        line(out, counts.healthPots);
     }
 
     @Override
-    public boolean visible() {
-        return client.profile().enabled(ID);
-    }
-
-    @Override
-    public List<String> lines() {
-        return client.mc().thePlayer == null ? Collections.<String>emptyList() : Collections.singletonList("Pots: " + count);
-    }
-
-    @Override
-    public List<String> previewLines() {
-        return Collections.singletonList("Pots: 32");
+    protected void sample(Lines out) {
+        line(out, 32);
     }
 }

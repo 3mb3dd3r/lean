@@ -164,6 +164,19 @@ impl Profile {
     pub fn new(id: &str, name: &str) -> Self {
         Self { id: id.into(), name: name.into(), ..Self::default() }
     }
+
+    /// How many mods are on, counting the ones kept in `extra` with the client's defaults.
+    pub fn mods_on(&self) -> usize {
+        let typed = [self.toggle_sprint.enabled, self.cps.enabled, self.coords.enabled, self.pot_counter.enabled, self.waypoints.enabled];
+        let extra = [("itemCounter", false), ("armorStatus", true), ("potionEffects", true), ("keystrokes", false), ("fps", false), ("ping", false), ("fullbright", false), ("zoom", true)];
+        // Mods the launcher has no field for (all off unless turned on in the game) count when on.
+        let others = self.extra.iter()
+            .filter(|(k, v)| !extra.iter().any(|(e, _)| e == k) && v.get("enabled").and_then(|b| b.as_bool()) == Some(true))
+            .count();
+        typed.iter().filter(|b| **b).count()
+            + extra.iter().filter(|(k, def)| self.extra.get(*k).and_then(|s| s["enabled"].as_bool()).unwrap_or(*def)).count()
+            + others
+    }
 }
 
 /// Lowercase letters, digits and `-`; this is also the file name.

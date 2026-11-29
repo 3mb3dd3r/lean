@@ -150,7 +150,8 @@ public final class Waypoints {
             dz *= drawAt / distance;
         }
         // Same on-screen size at every distance: scale grows with how far away it is drawn.
-        float scale = (float) (0.0065 * Math.max(drawAt, 1.0));
+        // While zoomed the world is magnified, so the label shrinks by the same amount.
+        float scale = (float) (0.0065 * Math.max(drawAt, 1.0)) / lean.client.LeanClient.get().zoom().magnification();
         String label = showDistance ? waypoint.name + " [" + Math.round(distance) + "m]" : waypoint.name;
         FontRenderer font = mc.fontRendererObj;
         int half = font.getStringWidth(label) / 2;

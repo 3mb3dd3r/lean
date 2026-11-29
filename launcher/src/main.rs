@@ -2,8 +2,11 @@
 
 mod accounts;
 mod app;
+mod backdrop;
 mod download;
 mod dpapi;
+mod hud_preview;
+mod import;
 mod keys;
 mod launch;
 mod log;
@@ -22,7 +25,9 @@ use std::sync::atomic::AtomicBool;
 
 const USAGE: &str = "lean-launcher [--prepare | --print-command | --play] [--profile <id>] [--optifine | --no-optifine]\n\
 lean-launcher --login | --logout\n\
+lean-launcher --import\n\
 With no arguments the launcher window opens.\n\
+--import brings over settings, resource packs, servers and waypoints from .minecraft and the Lunar profile in use.\n\
 --login signs in with a Microsoft account (prints a code to enter on Microsoft's site), --logout forgets it.\n\
 --play and --print-command need a signed-in Microsoft account that owns Minecraft.";
 
@@ -33,6 +38,7 @@ struct Cli {
     play: bool,
     login: bool,
     logout: bool,
+    import: bool,
     profile: Option<String>,
     optifine: Option<bool>,
 }
@@ -50,6 +56,7 @@ fn parse_cli(args: &[String]) -> Result<Option<Cli>, String> {
             "--play" => cli.play = true,
             "--login" => cli.login = true,
             "--logout" => cli.logout = true,
+            "--import" => cli.import = true,
             "--optifine" => cli.optifine = Some(true),
             "--no-optifine" => cli.optifine = Some(false),
             "--profile" => cli.profile = Some(it.next().ok_or("--profile needs a value")?.clone()),
@@ -60,8 +67,8 @@ fn parse_cli(args: &[String]) -> Result<Option<Cli>, String> {
     if cli.login && cli.logout {
         return Err("choose either --login or --logout".into());
     }
-    if !(cli.prepare || cli.print_command || cli.play || cli.login || cli.logout) {
-        return Err("choose one of --prepare, --print-command, --play, --login, --logout".into());
+    if !(cli.prepare || cli.print_command || cli.play || cli.login || cli.logout || cli.import) {
+        return Err("choose one of --prepare, --print-command, --play, --login, --logout, --import".into());
     }
     Ok(Some(cli))
 }
@@ -127,6 +134,16 @@ fn run_cli_inner(paths: &Paths, cli: Cli) -> anyhow::Result<()> {
     }
     if cli.login {
         cli_login(paths, &settings)?;
+    }
+    if cli.import {
+        let found = import::Found::locate();
+        let report = import::run(paths, &found, &import::Choice::defaults(&found), &profiles, import::screen_size());
+        log::out(report.summary());
+        if let Some(id) = &report.select {
+            settings.selected_profile = id.clone();
+        }
+        settings.import_offered = true;
+        settings.save(paths)?;
     }
     if !(cli.play || cli.prepare || cli.print_command) {
         return Ok(());
@@ -224,6 +241,7 @@ fn run_gui() {
         .with_min_inner_size(app::MIN_WINDOW_SIZE)
         .with_resizable(true)
         .with_decorations(false)
+        .with_transparent(true)
         .with_title("Lean");
     if let Some(icon) = theme::window_icon() {
         viewport = viewport.with_icon(icon);
