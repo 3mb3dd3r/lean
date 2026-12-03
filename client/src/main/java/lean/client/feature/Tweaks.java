@@ -117,6 +117,8 @@ public final class Tweaks {
         menuBlur = p.enabled("menuBlur");
 
         scoreboard = p.enabled("scoreboard");
+        Badges.refresh(p);
+        LunarBadges.refresh(p);
     }
 
     // ---- hit color --------------------------------------------------------------------------

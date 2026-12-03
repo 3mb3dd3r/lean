@@ -133,6 +133,8 @@ public final class AutoTest {
             skins(mc);
         } else if (MODS_TEST && inWorld >= 153) {
             mods(mc);
+        } else if (BADGE_TEST && inWorld >= 153) {
+            badges(mc);
         } else if (inWorld >= PERF_START) {
             perf(mc);
         }
@@ -318,6 +320,96 @@ public final class AutoTest {
                 Math.round(modFps[0]), Math.round(modFps[2]), Math.round(modFps[4]), Math.round((modFps[0] + modFps[2] + modFps[4]) / 3),
                 Math.round(modFps[1]), Math.round(modFps[3]), Math.round(modFps[5]), Math.round((modFps[1] + modFps[3] + modFps[5]) / 3),
                 Math.round(modFps[6]), String.format("%.0f", client.drawNanos / 1000.0 / Math.max(1, client.frames)));
+            mc.shutdown();
+        }
+    }
+
+    /**
+     * -Dlean.autotest.badges=true -Dlean.badges.url=http://127.0.0.1:8787: three players ahead (the
+     * left one sneaking) and in the tab list, against a local badge service (wrangler dev with
+     * DEV_TRUST_NAMES) where a script keeps Test101 and Test102 online. Test104, on the right, has the
+     * UUID of a real Lunar Client account, so Lunar Badge (on for this test, against Lunar's real
+     * API) gives it the moon. Screenshots of the name tags and the tab list, then FPS with Lunar
+     * Badge off and on in turns (Lean Badge stays on). Quits.
+     */
+    private static final boolean BADGE_TEST = Boolean.getBoolean("lean.autotest.badges");
+    private static final int BADGE_PHASE = 20 * 5;
+    private static final int BADGE_PHASES = 12;
+    private final double[] badgeFps = new double[BADGE_PHASES];
+
+    private static boolean badgeOn(int phase) {
+        return (phase + 1) / 2 % 2 == 1;
+    }
+
+    private void badges(Minecraft mc) {
+        int t = inWorld - 153;
+        int perf = 200;
+        net.minecraft.client.settings.KeyBinding tab = mc.gameSettings.keyBindPlayerList;
+        if (t == 0) {
+            mc.gameSettings.enableVsync = false;
+            Display.setVSyncEnabled(false);
+            mc.gameSettings.limitFramerate = 260;
+            lean.client.feature.Badges.devTest = true;
+            SkinFixtures.spawnSet(mc);
+            mc.theWorld.getEntityByID(-101).setSneaking(true);
+            client.profile().setFlag("lunarBadge", "enabled", true);
+            net.minecraft.client.entity.EntityOtherPlayerMP lunar = new net.minecraft.client.entity.EntityOtherPlayerMP(mc.theWorld,
+                new com.mojang.authlib.GameProfile(java.util.UUID.fromString("0be6bd15-521d-4203-8379-9663d62af41a"), "Test104"));
+            lunar.setPositionAndRotation(mc.thePlayer.posX + 2.8, mc.thePlayer.boundingBox.minY, mc.thePlayer.posZ + 3.0, 180f, 0f);
+            lunar.rotationYawHead = lunar.prevRotationYawHead = lunar.renderYawOffset = lunar.prevRenderYawOffset = 180f;
+            mc.theWorld.addEntityToWorld(-104, lunar);
+            for (int i = 101; i <= 104; i++) {
+                @SuppressWarnings("unchecked")
+                java.util.List<Object> list = mc.getNetHandler().playerInfoList;
+                list.add(new net.minecraft.client.gui.GuiPlayerInfo("Test" + i));
+            }
+            client.profile().setFlag("nametags", "enabled", true); // your own name tag in F5 too
+            mc.thePlayer.rotationPitch = 12f;
+        } else if (t == 160) {
+            LeanClient.LOG.info("Autotest badges: Test101 {}, Test102 {}, Test103 {}, Dev {}",
+                lean.client.feature.Badges.has("Test101"), lean.client.feature.Badges.has("Test102"),
+                lean.client.feature.Badges.has("Test103"), lean.client.feature.Badges.has("Dev"));
+            LeanClient.LOG.info("Autotest Lunar badges: Test101 {}, Test103 {}, Test104 {}",
+                lean.client.feature.LunarBadges.has("Test101"), lean.client.feature.LunarBadges.has("Test103"),
+                lean.client.feature.LunarBadges.has("Test104"));
+            screenshot(mc, "autotest-badges.png");
+            net.minecraft.client.settings.KeyBinding.setKeyBindState(tab.getKeyCode(), true);
+        } else if (t == 164) {
+            screenshot(mc, "autotest-badges-tab.png");
+            net.minecraft.client.settings.KeyBinding.setKeyBindState(tab.getKeyCode(), false);
+            mc.gameSettings.thirdPersonView = 2;
+        } else if (t == 170) {
+            screenshot(mc, "autotest-badges-own.png");
+            mc.gameSettings.thirdPersonView = 0;
+        } else if (t >= perf && t < perf + BADGE_PHASES * BADGE_PHASE) {
+            // Lunar Badge off, on, on, off, off, on, ... (so neither side always goes first, and slow
+            // drift cancels). Answers are kept, so turning it on asks nothing new.
+            int phase = (t - perf) / BADGE_PHASE;
+            int inPhase = (t - perf) % BADGE_PHASE;
+            if (inPhase == 0) {
+                client.profile().setFlag("lunarBadge", "enabled", badgeOn(phase));
+            } else if (inPhase == 40) {
+                fsFrames = client.frames;
+                fsStart = System.nanoTime();
+            } else if (inPhase == BADGE_PHASE - 1) {
+                badgeFps[phase] = (client.frames - fsFrames) * 1e9 / (System.nanoTime() - fsStart);
+                LeanClient.LOG.info("Autotest badges phase {}: moon on Test104 = {}", phase, lean.client.feature.LunarBadges.has("Test104"));
+            }
+        } else if (t == perf + BADGE_PHASES * BADGE_PHASE) {
+            StringBuilder off = new StringBuilder();
+            StringBuilder on = new StringBuilder();
+            double offSum = 0;
+            double onSum = 0;
+            for (int i = 0; i < BADGE_PHASES; i++) {
+                (badgeOn(i) ? on : off).append(Math.round(badgeFps[i])).append(' ');
+                if (badgeOn(i)) {
+                    onSum += badgeFps[i];
+                } else {
+                    offSum += badgeFps[i];
+                }
+            }
+            LeanClient.LOG.info("Autotest badges FPS: off {}(avg {}), on {}(avg {})",
+                off, Math.round(offSum / (BADGE_PHASES / 2)), on, Math.round(onSum / (BADGE_PHASES / 2)));
             mc.shutdown();
         }
     }

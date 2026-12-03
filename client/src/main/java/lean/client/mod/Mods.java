@@ -89,7 +89,7 @@ public final class Mods {
         return Collections.unmodifiableList(mods);
     }
 
-    /** The mods added after the first set. Every one is off until turned on. */
+    /** The mods added after the first set. Every one is off until turned on, except Lean Badge. */
     private static void added(List<Mod> mods, List<HudElement> hud) {
         // HUD
         hudMod(mods, hud, "compass", "Direction HUD", "A compass strip that follows where you look.",
@@ -157,6 +157,11 @@ public final class Mods {
         plain(mods, "glint", "Glint Colorizer", "Color of the enchantment shine.", "Visual",
             new Color("color", "Color", 0xFF8040CC, false, false));
         plain(mods, "shinyPots", "Shiny Pots", "Potions shine in their own color.", "Visual");
+        plain(mods, "leanBadge", "Lean Badge", "The Lean icon by other Lean players' names. On by default.", "Visual",
+            new Toggle("showMine", "Show mine to others", true),
+            new Toggle("tabList", "In the tab list", true));
+        plain(mods, "lunarBadge", "Lunar Badge", "A moon by players who have used Lunar Client. Off by default.", "Visual",
+            new Toggle("tabList", "In the tab list", true));
         plain(mods, "motionBlur", "Motion Blur", "Blur when you turn. Costs some FPS.", "Visual",
             new Slider("amount", "Strength", 50f, 10f, 90f, 5f, "%"));
         plain(mods, "menuBlur", "Menu Blur", "Blur the world behind menus.", "Visual");

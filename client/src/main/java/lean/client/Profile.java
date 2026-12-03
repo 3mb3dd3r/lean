@@ -112,6 +112,15 @@ public final class Profile {
         waypoints.addProperty("enabled", true);
         waypoints.addProperty("showDistance", true);
         root.add("waypoints", waypoints);
+        JsonObject badge = new JsonObject();
+        badge.addProperty("enabled", true);
+        badge.addProperty("showMine", true);
+        badge.addProperty("tabList", true);
+        root.add("leanBadge", badge);
+        JsonObject lunar = new JsonObject();
+        lunar.addProperty("enabled", false);
+        lunar.addProperty("tabList", true);
+        root.add("lunarBadge", lunar);
         JsonObject keys = new JsonObject();
         keys.addProperty("addWaypoint", "B");
         keys.addProperty("waypointMenu", "M");

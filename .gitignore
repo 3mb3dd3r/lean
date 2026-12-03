@@ -16,3 +16,7 @@ out/
 # OS
 Thumbs.db
 desktop.ini
+
+# Wrangler local state
+badges/.wrangler/
+badges/node_modules/

@@ -2,6 +2,8 @@ package lean.client;
 
 import lean.client.dev.AutoTest;
 import lean.client.feature.ArmorStatus;
+import lean.client.feature.Badges;
+import lean.client.feature.LunarBadges;
 import lean.client.feature.Blur;
 import lean.client.feature.Combat;
 import lean.client.feature.Compass;
@@ -152,6 +154,8 @@ public final class LeanClient {
             Blur.resetMotion();
         }
         worldDraw.tick();
+        Badges.tick(mc, ticks);
+        LunarBadges.tick(mc, ticks);
         // Only elements that are on do any work.
         for (int i = 0; i < hud.size(); i++) {
             HudElement element = hud.get(i);

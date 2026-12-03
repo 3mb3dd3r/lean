@@ -1,0 +1,13 @@
+# Lean badge service (Cloudflare Worker). Deploy: npx wrangler deploy
+# One-time secret for signing tokens: npx wrangler secret put TOKEN_SECRET
+name = "lean-badges"
+main = "src/index.js"
+compatibility_date = "2026-11-01"
+
+[[durable_objects.bindings]]
+name = "PRESENCE"
+class_name = "Presence"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["Presence"]

@@ -1,11 +1,14 @@
 package lean.client.mixin;
 
 import lean.client.LeanClient;
+import lean.client.feature.Badges;
 import lean.client.feature.Crosshair;
 import lean.client.feature.Tweaks;
 import net.minecraft.client.gui.FontRenderer;
 import net.minecraft.client.gui.GuiIngame;
 import net.minecraft.scoreboard.ScoreObjective;
+import net.minecraft.scoreboard.ScorePlayerTeam;
+import net.minecraft.scoreboard.Team;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.injection.At;
@@ -40,5 +43,22 @@ public abstract class MixinGuiIngame {
         if (!Tweaks.scoreboard) {
             renderScoreboard(objective, height, width, font);
         }
+    }
+
+    /** Lean Badge in the tab list: the row's plain name is only seen here, just before its text. */
+    @Redirect(method = "renderGameOverlay", require = 0,
+        at = @At(value = "INVOKE", target = "Lnet/minecraft/scoreboard/ScorePlayerTeam;formatPlayerName(Lnet/minecraft/scoreboard/Team;Ljava/lang/String;)Ljava/lang/String;"))
+    private String lean$tabName(Team team, String name) {
+        Badges.tabName = name;
+        return ScorePlayerTeam.formatPlayerName(team, name);
+    }
+
+    @Redirect(method = "renderGameOverlay", require = 0,
+        at = @At(value = "INVOKE", target = "Lnet/minecraft/client/gui/FontRenderer;drawStringWithShadow(Ljava/lang/String;III)I"))
+    private int lean$text(FontRenderer font, String text, int x, int y, int color) {
+        if (Badges.tabName != null) {
+            x += Badges.tabIcon(x, y);
+        }
+        return font.drawStringWithShadow(text, x, y, color);
     }
 }
