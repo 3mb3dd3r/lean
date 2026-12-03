@@ -128,9 +128,6 @@ pub struct Palette {
 pub const LIGHT: &str = "light";
 pub const SEMIBOLD: &str = "semibold";
 
-pub fn light(size: f32) -> FontId {
-    FontId::new(size, FontFamily::Name(LIGHT.into()))
-}
 pub fn semibold(size: f32) -> FontId {
     FontId::new(size, FontFamily::Name(SEMIBOLD.into()))
 }
@@ -174,16 +171,16 @@ pub fn apply_style(ctx: &egui::Context, accent: Accent) {
     let p = accent.palette();
     let mut style = (*ctx.style()).clone();
     style.text_styles = [
-        (TextStyle::Small, regular(12.0)),
-        (TextStyle::Body, regular(14.0)),
-        (TextStyle::Button, regular(14.0)),
-        (TextStyle::Heading, semibold(26.0)),
+        (TextStyle::Small, regular(11.5)),
+        (TextStyle::Body, regular(13.0)),
+        (TextStyle::Button, regular(12.5)),
+        (TextStyle::Heading, semibold(20.0)),
         (TextStyle::Monospace, FontId::monospace(13.0)),
     ]
     .into();
-    style.spacing.item_spacing = vec2(10.0, 10.0);
-    style.spacing.button_padding = vec2(14.0, 8.0);
-    style.spacing.interact_size.y = 34.0;
+    style.spacing.item_spacing = vec2(8.0, 8.0);
+    style.spacing.button_padding = vec2(12.0, 6.0);
+    style.spacing.interact_size.y = 30.0;
     style.spacing.slider_width = 260.0;
     style.spacing.scroll = egui::style::ScrollStyle::thin();
 
@@ -206,7 +203,7 @@ pub fn apply_style(ctx: &egui::Context, accent: Accent) {
     v.slider_trailing_fill = true;
     v.handle_shape = egui::style::HandleShape::Circle;
     let w = &mut v.widgets;
-    let r = Rounding::same(10.0);
+    let r = Rounding::same(8.0);
     w.noninteractive.bg_stroke = Stroke::new(1.0_f32, white(18));
     w.noninteractive.fg_stroke = Stroke::new(1.0_f32, Color32::from_rgb(214, 214, 220));
     w.noninteractive.rounding = r;
@@ -337,150 +334,153 @@ pub fn background(painter: &Painter, screen: Rect, p: &Palette, glass: bool) {
     arc(pos2(screen.left() - 300.0, screen.bottom() + 420.0), 620.0, 1.55 * pi, 1.95 * pi, mul_alpha(p.c, 0.12));
 }
 
-/// Light catching the top edge of a glass surface: a thin line, brightest in the middle.
-pub fn glass_edge(painter: &Painter, rect: Rect, radius: f32, strength: f32) {
-    let line = Rect::from_min_max(pos2(rect.left() + radius, rect.top() + 0.5), pos2(rect.right() - radius, rect.top() + 1.5));
-    h_gradient(painter, line, 0.0, |t| white((70.0 * strength * (t * std::f32::consts::PI).sin()) as u8));
-}
+/// The fill of cards and panels: near black at 60%, so the background light shows through.
+pub const CARD_FILL: Color32 = Color32::from_rgba_premultiplied(8, 8, 10, 153);
+/// The same, more solid, behind the Profiles page's dense panels.
+pub const PANEL_FILL: Color32 = Color32::from_rgba_premultiplied(11, 11, 13, 209);
 
-/// A glass card: faint white fill, thin white outline.
+/// A card: dark glass with a thin white outline.
 pub fn card_frame() -> egui::Frame {
     egui::Frame::none()
-        .fill(white(8))
-        .stroke(Stroke::new(1.0_f32, white(22)))
-        .rounding(16.0)
-        .inner_margin(egui::Margin::same(18.0))
+        .fill(CARD_FILL)
+        .stroke(Stroke::new(1.0_f32, white(20)))
+        .rounding(14.0)
+        .inner_margin(egui::Margin::same(16.0))
 }
 
-/// Small letter-spaced section label ("ACCOUNT").
-pub fn section_label(ui: &mut Ui, text: &str) {
-    let spaced: String = text.chars().flat_map(|c| [c, '\u{200A}']).collect();
-    ui.label(egui::RichText::new(spaced).font(regular(11.5)).color(TEXT_3));
+/// Fills a rounded rect with a colour that varies top to bottom (`f(t)`, t from 0 to 1).
+/// `top` and `bottom` are the corner radii at each end.
+pub fn v_gradient(painter: &Painter, rect: Rect, top: f32, bottom: f32, f: impl Fn(f32) -> Color32) {
+    let h = rect.height();
+    let (top, bottom) = (top.min(h / 2.0).min(rect.width() / 2.0), bottom.min(h / 2.0).min(rect.width() / 2.0));
+    let mut ys: Vec<f32> = Vec::new();
+    for i in 0..=6 {
+        ys.push(rect.top() + top * i as f32 / 6.0);
+    }
+    let mid = ((h - top - bottom) / 8.0).ceil().max(1.0) as usize;
+    for i in 1..mid {
+        ys.push(rect.top() + top + (h - top - bottom) * i as f32 / mid as f32);
+    }
+    for i in 0..=6 {
+        ys.push(rect.bottom() - bottom + bottom * i as f32 / 6.0);
+    }
+    let inset = |y: f32| -> f32 {
+        let (r, dy) = if y < rect.top() + top {
+            (top, rect.top() + top - y)
+        } else if y > rect.bottom() - bottom {
+            (bottom, y - (rect.bottom() - bottom))
+        } else {
+            return 0.0;
+        };
+        r - (r * r - dy.min(r) * dy.min(r)).max(0.0).sqrt()
+    };
+    let mut mesh = Mesh::default();
+    for &y in &ys {
+        let c = f((y - rect.top()) / h);
+        let w = inset(y);
+        mesh.colored_vertex(pos2(rect.left() + w, y), c);
+        mesh.colored_vertex(pos2(rect.right() - w, y), c);
+    }
+    for i in 0..(ys.len() as u32 - 1) {
+        let a = i * 2;
+        mesh.add_triangle(a, a + 1, a + 2);
+        mesh.add_triangle(a + 1, a + 3, a + 2);
+    }
+    painter.add(Shape::mesh(mesh));
+}
+
+/// Colour at `t` along gradient stops (position, colour), positions rising from 0 to 1.
+pub fn stops(t: f32, s: &[(f32, Color32)]) -> Color32 {
+    let t = t.clamp(0.0, 1.0);
+    for w in s.windows(2) {
+        let ((a, ca), (b, cb)) = (w[0], w[1]);
+        if t <= b {
+            return lerp_color(ca, cb, if b > a { (t - a) / (b - a) } else { 1.0 });
+        }
+    }
+    s.last().map(|x| x.1).unwrap_or(Color32::TRANSPARENT)
+}
+
+pub fn lerp(a: Color32, b: Color32, t: f32) -> Color32 {
+    lerp_color(a, b, t)
+}
+
+/// A keyboard key label ("Right Shift"), drawn at `left_center`; returns its width.
+pub fn kbd(painter: &Painter, left_center: Pos2, text: &str, size: f32, color: Color32) -> f32 {
+    let galley = painter.layout_no_wrap(text.to_string(), regular(size), color);
+    let rect = Rect::from_min_size(pos2(left_center.x, left_center.y - galley.size().y / 2.0 - 2.0), galley.size() + vec2(12.0, 4.0));
+    painter.rect_stroke(rect, 5.0, Stroke::new(1.0_f32, white(41)));
+    painter.galley(rect.min + vec2(6.0, 2.0), galley, color);
+    rect.width()
 }
 
 // ---------------------------------------------------------------- the Play button
 
 pub enum PlayLabel<'a> {
-    Play,
-    Text(&'a str),
+    /// "Play <profile>", with the play icon.
+    Play(&'a str),
 }
 
-/// The Play button: dark glass with a faint accent wash and an accent outline; on hover a
-/// brighter accent spot follows the cursor.
-pub fn play_button(ui: &mut Ui, p: &Palette, label: PlayLabel, height: f32) -> Response {
-    let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::click());
+/// The Play button: an accent gradient that deepens to the right, a thin light outline and an
+/// accent glow. Hovering brightens it.
+pub fn play_button(ui: &mut Ui, p: &Palette, label: PlayLabel, size: Vec2) -> Response {
+    let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
     if !ui.is_rect_visible(rect) {
         return resp;
     }
     let ctx = ui.ctx();
-    let id = resp.id;
-    let hover = ctx.animate_bool_with_time(id.with("hover"), resp.hovered(), 0.18);
-    let press = ctx.animate_bool_with_time(id.with("press"), resp.is_pointer_button_down_on(), 0.08);
-    // Where the light sits: under the cursor while hovered, back at the right end otherwise.
-    let target = match resp.hover_pos() {
-        Some(pos) => ((pos.x - rect.left()) / rect.width()).clamp(0.0, 1.0),
-        None => 0.9,
-    };
-    let focus = ctx.animate_value_with_time(id.with("focus"), target, 0.22);
-    let radius = height / 2.0 - 6.0;
+    let hover = ctx.animate_bool_with_time(resp.id.with("hover"), resp.hovered(), 0.15);
+    let press = ctx.animate_bool_with_time(resp.id.with("press"), resp.is_pointer_button_down_on(), 0.08);
+    let radius = 11.0;
     let painter = ui.painter();
-
-    glow(painter, rect.shrink(4.0), radius, mul_alpha(p.glow, 0.08 + 0.3 * hover), 20.0 + 12.0 * hover);
-    // Dark glass base, so the glow underneath doesn't show through.
-    painter.rect_filled(rect, radius, Color32::from_rgb(24, 24, 29));
-    painter.rect_filled(rect, radius, white(7));
-    // At rest a faint accent wash that deepens to the right; hovered, a brighter accent spot
-    // follows the cursor.
+    glow(painter, rect.translate(vec2(0.0, 12.0)), radius, mul_alpha(p.soft_glow, 0.5 + 0.3 * hover), 36.0);
+    glow(painter, rect, radius, mul_alpha(p.glow, 0.3 + 0.25 * hover), 24.0);
+    // A dark base, so the background light doesn't show through the translucent start.
+    painter.rect_filled(rect, radius, Color32::from_rgb(20, 20, 24));
+    let (deep, end) = (p.deep, p.btn_end);
+    let k = 1.0 - 0.25 * press;
     h_gradient(painter, rect, radius, |t| {
-        let rest = 0.05 + 0.17 * t;
-        let d = (t - focus) / 0.3;
-        let spot = 0.5 * (-d * d).exp();
-        mul_alpha(p.c, (rest + hover * spot) * (1.0 - 0.3 * press))
+        let c = stops(t, &[(0.0, white(15)), (0.4, deep), (1.0, end)]);
+        let c = lerp_color(c, end, 0.18 * hover);
+        Color32::from_rgba_premultiplied((c.r() as f32 * k) as u8, (c.g() as f32 * k) as u8, (c.b() as f32 * k) as u8, c.a())
     });
-    if hover > 0.0 {
-        // A faint highlight right under the cursor, clipped to the button's shape.
-        let x = rect.left() + focus * rect.width();
-        let y = resp.hover_pos().map(|p| p.y).unwrap_or(rect.center().y).clamp(rect.top(), rect.bottom());
-        radial_in_rounded(painter, pos2(x, y), vec2(height * 1.6, height * 1.1), mul_alpha(white(22), hover), rect, radius);
-    }
-    // The accent outline.
-    painter.rect_stroke(rect, radius, Stroke::new(1.2_f32, mul_alpha(p.c, 0.6 + 0.35 * hover)));
+    painter.rect_stroke(rect, radius, Stroke::new(1.0_f32, white(46)));
 
     let text_color = Color32::WHITE;
     match label {
-        PlayLabel::Play => {
-            let font = semibold(20.0);
-            let galley = painter.layout_no_wrap("Play".into(), font, text_color);
-            let icon = 16.0;
-            let gap = 12.0;
-            let total = icon + gap + galley.size().x;
+        PlayLabel::Play(name) => {
+            let galley = painter.layout_no_wrap(format!("Play {name}"), semibold(15.0), text_color);
+            let (icon, gap) = (13.0, 10.0);
+            let total = (icon + gap + galley.size().x).min(rect.width() - 24.0);
             let left = rect.center().x - total / 2.0;
             let icon_rect = Rect::from_center_size(pos2(left + icon / 2.0, rect.center().y), Vec2::splat(icon));
             icons::paint(painter, icons::Icon::Play, icon_rect, text_color);
-            painter.galley(pos2(left + icon + gap, rect.center().y - galley.size().y / 2.0), galley, text_color);
-        }
-        PlayLabel::Text(t) => {
-            painter.text(rect.center(), egui::Align2::CENTER_CENTER, t, semibold(17.0), text_color);
+            let clip = painter.with_clip_rect(rect.shrink(8.0));
+            clip.galley(pos2(left + icon + gap, rect.center().y - galley.size().y / 2.0), galley, text_color);
         }
     }
     resp.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
-/// Like [`radial`], with its outer ring pulled inside a rounded rect so it never spills past it.
-fn radial_in_rounded(painter: &Painter, center: Pos2, radius: Vec2, color: Color32, rect: Rect, r: f32) {
-    let inner = rect.shrink(r);
-    let clamp = |p: Pos2| -> Pos2 {
-        let q = pos2(p.x.clamp(inner.left(), inner.right()), p.y.clamp(inner.top(), inner.bottom()));
-        let d = p - q;
-        let len = d.length();
-        if len > r {
-            q + d / len * r
-        } else {
-            p
-        }
-    };
-    const SEG: usize = 40;
-    const RINGS: [(f32, f32); 3] = [(0.4, 0.5), (0.75, 0.16), (1.0, 0.0)];
-    let mut mesh = Mesh::default();
-    mesh.colored_vertex(clamp(center), color);
-    for &(rr, k) in &RINGS {
-        for i in 0..SEG {
-            let a = i as f32 / SEG as f32 * std::f32::consts::TAU;
-            mesh.colored_vertex(clamp(center + vec2(a.cos() * radius.x * rr, a.sin() * radius.y * rr)), mul_alpha(color, k));
-        }
-    }
-    for i in 0..SEG as u32 {
-        let j = (i + 1) % SEG as u32;
-        mesh.add_triangle(0, 1 + i, 1 + j);
-        for ring in 0..2u32 {
-            let a = 1 + ring * SEG as u32;
-            let b = a + SEG as u32;
-            mesh.add_triangle(a + i, a + j, b + i);
-            mesh.add_triangle(a + j, b + j, b + i);
-        }
-    }
-    painter.add(Shape::mesh(mesh));
-}
-
 /// The launch progress, drawn in the Play button's place.
-pub fn progress_bar(ui: &mut Ui, p: &Palette, frac: f32, status: &str, height: f32) {
-    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::hover());
+pub fn progress_bar(ui: &mut Ui, p: &Palette, frac: f32, status: &str, size: Vec2) {
+    let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
     let painter = ui.painter();
-    let radius = height / 2.0 - 6.0;
-    glow(painter, rect.shrink(4.0), radius, p.soft_glow, 40.0);
-    painter.rect_filled(rect, radius, Color32::from_rgb(24, 24, 29));
-    painter.rect_filled(rect, radius, white(9));
-    painter.rect_stroke(rect, radius, Stroke::new(1.0_f32, white(34)));
-    let inner = rect.shrink2(vec2(28.0, 0.0));
-    let text_y = rect.center().y - 9.0;
-    painter.text(pos2(inner.left(), text_y), egui::Align2::LEFT_CENTER, status, regular(15.0), TEXT);
-    painter.text(pos2(inner.right(), text_y), egui::Align2::RIGHT_CENTER, format!("{:.0}%", frac * 100.0), regular(14.0), TEXT_2);
-    let bar = Rect::from_min_size(pos2(inner.left(), rect.center().y + 10.0), vec2(inner.width(), 4.0));
-    painter.rect_filled(bar, 2.0, white(20));
+    let radius = 11.0;
+    glow(painter, rect, radius, p.soft_glow, 30.0);
+    painter.rect_filled(rect, radius, Color32::from_rgba_premultiplied(5, 5, 7, 166));
+    painter.rect_stroke(rect, radius, Stroke::new(1.0_f32, white(36)));
+    let inner = rect.shrink2(vec2(16.0, 0.0));
+    let text_y = rect.center().y - 5.0;
+    let clip = painter.with_clip_rect(inner.shrink2(vec2(0.0, -10.0)).with_max_x(inner.right() - 40.0));
+    clip.text(pos2(inner.left(), text_y), egui::Align2::LEFT_CENTER, status, regular(12.5), TEXT);
+    painter.text(pos2(inner.right(), text_y), egui::Align2::RIGHT_CENTER, format!("{:.0}%", frac * 100.0), regular(12.5), TEXT_2);
+    let bar = Rect::from_min_size(pos2(inner.left(), rect.center().y + 9.0), vec2(inner.width(), 3.0));
+    painter.rect_filled(bar, 1.5, white(26));
     let fill = Rect::from_min_size(bar.min, vec2(bar.width() * frac.clamp(0.0, 1.0), bar.height()));
     if fill.width() > 1.0 {
-        glow(painter, fill, 2.0, p.glow, 12.0);
-        h_gradient(painter, fill, 2.0, |t| lerp_color(p.dark, p.c, t));
+        glow(painter, fill, 1.5, p.glow, 12.0);
+        h_gradient(painter, fill, 1.5, |t| lerp_color(p.dark, p.c, t));
     }
     ui.ctx().request_repaint_after(std::time::Duration::from_millis(100));
 }
@@ -489,7 +489,7 @@ pub fn progress_bar(ui: &mut Ui, p: &Palette, frac: f32, status: &str, height: f
 
 /// An on/off switch. Returns the response; `on` flips when it is clicked.
 pub fn switch(ui: &mut Ui, on: &mut bool, p: &Palette) -> Response {
-    let (rect, mut resp) = ui.allocate_exact_size(vec2(36.0, 20.0), Sense::click());
+    let (rect, mut resp) = ui.allocate_exact_size(SWITCH, Sense::click());
     if resp.clicked() {
         *on = !*on;
         resp.mark_changed();
@@ -499,19 +499,20 @@ pub fn switch(ui: &mut Ui, on: &mut bool, p: &Palette) -> Response {
     resp
 }
 
-/// Draws a switch in `rect` (36 x 20) without handling input: for tiles that are clickable as a whole.
+/// The switch's size.
+pub const SWITCH: Vec2 = vec2(26.0, 15.0);
+
+/// Draws a switch in `rect` (26 x 15) without handling input: for rows that are clickable as a whole.
 pub fn paint_switch(ui: &Ui, rect: Rect, on: bool, hovered: bool, id: egui::Id, p: &Palette) {
-    let t = ui.ctx().animate_bool_with_time(id.with("switch"), on, 0.14);
+    let t = ui.ctx().animate_bool_with_time(id.with("switch"), on, 0.12);
     let painter = ui.painter();
     let r = rect.height() / 2.0;
-    if t > 0.0 {
-        glow(painter, rect, r, mul_alpha(p.glow, 0.5 * t), 14.0);
-    }
-    painter.rect_filled(rect, r, lerp_color(white(if hovered { 46 } else { 36 }), p.c, t));
+    let off = if ui.is_enabled() { white(if hovered { 46 } else { 36 }) } else { white(18) };
+    painter.rect_filled(rect, r, lerp_color(off, if ui.is_enabled() { p.c } else { mul_alpha(p.c, 0.4) }, t));
     let knob_x = egui::lerp((rect.left() + r)..=(rect.right() - r), t);
     // White knob, except on the light mono track, where it is dark.
     let knob = if t > 0.5 { p.ink } else { Color32::WHITE };
-    painter.circle_filled(pos2(knob_x, rect.center().y), r - 2.5, knob);
+    painter.circle_filled(pos2(knob_x, rect.center().y), r - 2.0, knob);
 }
 
 // ---------------------------------------------------------------- logo and wordmark
@@ -573,46 +574,6 @@ impl Logo {
     }
 }
 
-/// Minecraft-style 5 x 7 glyphs for the wordmark.
-const GLYPHS: [(char, [&str; 7]); 4] = [
-    ('L', ["#....", "#....", "#....", "#....", "#....", "#....", "#####"]),
-    ('E', ["#####", "#....", "#....", "####.", "#....", "#....", "#####"]),
-    ('A', [".###.", "#...#", "#...#", "#####", "#...#", "#...#", "#...#"]),
-    ('N', ["#...#", "##..#", "#.#.#", "#..##", "#...#", "#...#", "#...#"]),
-];
-
-/// "LEAN" in blocky Minecraft-like letters, `px` points per pixel, centred on `center`.
-pub fn wordmark(painter: &Painter, center: Pos2, px: f32, p: &Palette) {
-    let text = "LEAN";
-    let gap = 3.0; // pixels between letters
-    let width = text.len() as f32 * 5.0 + (text.len() as f32 - 1.0) * gap;
-    let origin = center - vec2(width * px / 2.0, 3.5 * px);
-    // Pixel shadow, like Minecraft's text shadow, in the accent's dark shade.
-    for pass in 0..2 {
-        let (offset, color) = if pass == 0 { (vec2(px * 0.6, px * 0.6), mul_alpha(p.dark, 0.9)) } else { (Vec2::ZERO, Color32::WHITE) };
-        for (i, ch) in text.chars().enumerate() {
-            let Some((_, rows)) = GLYPHS.iter().find(|(c, _)| *c == ch) else { continue };
-            let lx = origin.x + i as f32 * (5.0 + gap) * px;
-            for (y, row) in rows.iter().enumerate() {
-                for (x, b) in row.bytes().enumerate() {
-                    if b != b'#' {
-                        continue;
-                    }
-                    let c = if pass == 0 {
-                        color
-                    } else {
-                        // Top rows pure white, easing to a soft grey at the bottom.
-                        lerp_color(Color32::WHITE, Color32::from_rgb(196, 196, 204), y as f32 / 6.0)
-                    };
-                    let min = pos2(lx + x as f32 * px, origin.y + y as f32 * px) + offset;
-                    // A hair of overlap avoids seams between neighbouring pixels.
-                    painter.rect_filled(Rect::from_min_size(min, Vec2::splat(px + 0.3)), 0.0, c);
-                }
-            }
-        }
-    }
-}
-
 // ---------------------------------------------------------------- icons
 
 pub mod icons {
@@ -623,24 +584,16 @@ pub mod icons {
         Home,
         Profiles,
         Settings,
-        User,
-        Cube,
         Play,
-        Chevron,
         Minimize,
         Maximize,
         Restore,
         Close,
-        Bolt,
-        Mouse,
-        Compass,
-        Flask,
         Pin,
         Chip,
         Spark,
         Cup,
         Power,
-        Plus,
         File,
     }
 
@@ -688,19 +641,9 @@ pub mod icons {
                 circle(10.0, 12.0, 2.0);
                 circle(18.0, 18.0, 2.0);
             }
-            Icon::User => {
-                circle(12.0, 8.0, 4.0);
-                line(&[(4.0, 21.0), (5.5, 18.0), (8.0, 16.0), (12.0, 15.0), (16.0, 16.0), (18.5, 18.0), (20.0, 21.0)]);
-            }
-            Icon::Cube => {
-                closed(&[(12.0, 2.5), (20.5, 7.25), (20.5, 16.75), (12.0, 21.5), (3.5, 16.75), (3.5, 7.25)]);
-                line(&[(3.5, 7.25), (12.0, 12.0), (20.5, 7.25)]);
-                line(&[(12.0, 12.0), (12.0, 21.5)]);
-            }
             Icon::Play => {
                 painter.add(Shape::convex_polygon(vec![p(6.5, 4.0), p(20.5, 12.0), p(6.5, 20.0)], color, Stroke::NONE));
             }
-            Icon::Chevron => line(&[(6.0, 9.0), (12.0, 15.0), (18.0, 9.0)]),
             Icon::Minimize => line(&[(5.0, 12.0), (19.0, 12.0)]),
             Icon::Maximize => closed(&[(6.0, 6.0), (18.0, 6.0), (18.0, 18.0), (6.0, 18.0)]),
             Icon::Restore => {
@@ -710,31 +653,6 @@ pub mod icons {
             Icon::Close => {
                 line(&[(6.0, 6.0), (18.0, 18.0)]);
                 line(&[(18.0, 6.0), (6.0, 18.0)]);
-            }
-            Icon::Bolt => closed(&[(13.0, 2.0), (4.0, 14.0), (11.0, 14.0), (10.0, 22.0), (19.0, 10.0), (12.0, 10.0)]),
-            Icon::Mouse => {
-                painter.rect_stroke(Rect::from_min_max(p(6.0, 3.0), p(18.0, 21.0)), 6.0 * s, stroke);
-                line(&[(12.0, 3.0), (12.0, 9.0)]);
-            }
-            Icon::Compass => {
-                circle(12.0, 12.0, 9.0);
-                closed(&[(15.5, 8.5), (13.5, 13.5), (8.5, 15.5), (10.5, 10.5)]);
-            }
-            Icon::Flask => {
-                line(&[(9.0, 3.0), (15.0, 3.0)]);
-                line(&[
-                    (10.0, 3.0),
-                    (10.0, 8.5),
-                    (5.5, 17.0),
-                    (5.8, 19.6),
-                    (7.7, 20.7),
-                    (16.3, 20.7),
-                    (18.2, 19.6),
-                    (18.5, 17.0),
-                    (14.0, 8.5),
-                    (14.0, 3.0),
-                ]);
-                line(&[(7.3, 14.0), (16.7, 14.0)]);
             }
             Icon::Pin => {
                 closed(&[
@@ -782,14 +700,216 @@ pub mod icons {
                 arc(12.0, 13.0, 8.0, -50.0, 230.0);
                 line(&[(12.0, 3.0), (12.0, 12.0)]);
             }
-            Icon::Plus => {
-                line(&[(12.0, 5.0), (12.0, 19.0)]);
-                line(&[(5.0, 12.0), (19.0, 12.0)]);
-            }
             Icon::File => {
                 closed(&[(14.0, 3.0), (7.0, 3.0), (5.0, 5.0), (5.0, 19.0), (7.0, 21.0), (17.0, 21.0), (19.0, 19.0), (19.0, 8.0)]);
                 line(&[(14.0, 3.0), (14.0, 8.0), (19.0, 8.0)]);
             }
+        }
+    }
+
+    /// Strokes an SVG path (`d`, on a 24 x 24 grid, like the design's icons) into `rect`.
+    /// Supports M L H V C S A Z, absolute and relative. Round caps are approximated by egui's
+    /// own line joins, which is close enough at icon sizes.
+    pub fn path(painter: &Painter, d: &str, rect: Rect, color: Color32, width: f32) {
+        let s = rect.width().min(rect.height()) / 24.0;
+        let o = rect.center() - vec2(12.0 * s, 12.0 * s);
+        let stroke = Stroke::new(width * s.max(0.75), color);
+        for (pts, closed) in flatten(d) {
+            let pts: Vec<Pos2> = pts.into_iter().map(|p| o + p.to_vec2() * s).collect();
+            if pts.len() == 1 {
+                painter.circle_filled(pts[0], stroke.width / 2.0, color); // a dot ("h.01")
+            } else if closed {
+                painter.add(Shape::closed_line(pts, stroke));
+            } else {
+                painter.add(Shape::line(pts, stroke));
+            }
+        }
+    }
+
+    /// The subpaths of `d` as polylines, with whether each is closed.
+    pub fn flatten(d: &str) -> Vec<(Vec<Pos2>, bool)> {
+        let toks = tokens(d);
+        let mut out: Vec<(Vec<Pos2>, bool)> = Vec::new();
+        let mut cur: Vec<Pos2> = Vec::new();
+        let (mut pos, mut start, mut ctrl) = (Pos2::ZERO, Pos2::ZERO, None::<Pos2>);
+        let mut i = 0;
+        let mut cmd = 'M';
+        let num = |i: &mut usize| -> Option<f32> {
+            match toks.get(*i) {
+                Some(Tok::Num(v)) => {
+                    *i += 1;
+                    Some(*v)
+                }
+                _ => None,
+            }
+        };
+        let finish = |cur: &mut Vec<Pos2>, closed: bool, out: &mut Vec<(Vec<Pos2>, bool)>| {
+            let collapsed = cur.len() == 2 && (cur[0] - cur[1]).length() < 0.05;
+            if collapsed {
+                cur.truncate(1);
+            }
+            if !cur.is_empty() && (cur.len() > 1 || collapsed) {
+                out.push((std::mem::take(cur), closed));
+            }
+            cur.clear();
+        };
+        while i < toks.len() {
+            if let Tok::Cmd(c) = toks[i] {
+                cmd = c;
+                i += 1;
+                if c == 'Z' || c == 'z' {
+                    finish(&mut cur, true, &mut out);
+                    pos = start;
+                    ctrl = None;
+                    continue;
+                }
+            }
+            let rel = cmd.is_ascii_lowercase();
+            let base = if rel { pos.to_vec2() } else { Vec2::ZERO };
+            match cmd.to_ascii_uppercase() {
+                'M' => {
+                    let (Some(x), Some(y)) = (num(&mut i), num(&mut i)) else { break };
+                    finish(&mut cur, false, &mut out);
+                    pos = pos2(x, y) + base;
+                    start = pos;
+                    cur.push(pos);
+                    cmd = if rel { 'l' } else { 'L' }; // later pairs are line-tos
+                    ctrl = None;
+                }
+                'L' => {
+                    let (Some(x), Some(y)) = (num(&mut i), num(&mut i)) else { break };
+                    pos = pos2(x, y) + base;
+                    cur.push(pos);
+                    ctrl = None;
+                }
+                'H' => {
+                    let Some(x) = num(&mut i) else { break };
+                    pos.x = if rel { pos.x + x } else { x };
+                    cur.push(pos);
+                    ctrl = None;
+                }
+                'V' => {
+                    let Some(y) = num(&mut i) else { break };
+                    pos.y = if rel { pos.y + y } else { y };
+                    cur.push(pos);
+                    ctrl = None;
+                }
+                'C' | 'S' => {
+                    let c1 = if cmd.to_ascii_uppercase() == 'C' {
+                        let (Some(x), Some(y)) = (num(&mut i), num(&mut i)) else { break };
+                        pos2(x, y) + base
+                    } else {
+                        ctrl.map(|c| pos + (pos - c)).unwrap_or(pos)
+                    };
+                    let (Some(x2), Some(y2), Some(x), Some(y)) = (num(&mut i), num(&mut i), num(&mut i), num(&mut i)) else { break };
+                    let (c2, end) = (pos2(x2, y2) + base, pos2(x, y) + base);
+                    for k in 1..=10 {
+                        let t = k as f32 / 10.0;
+                        let u = 1.0 - t;
+                        let p = pos.to_vec2() * (u * u * u) + c1.to_vec2() * (3.0 * u * u * t) + c2.to_vec2() * (3.0 * u * t * t) + end.to_vec2() * (t * t * t);
+                        cur.push(p.to_pos2());
+                    }
+                    pos = end;
+                    ctrl = Some(c2);
+                }
+                'A' => {
+                    let vals: Vec<f32> = (0..7).filter_map(|_| num(&mut i)).collect();
+                    if vals.len() < 7 {
+                        break;
+                    }
+                    let end = pos2(vals[5], vals[6]) + base;
+                    arc_points(pos, end, vals[0], vals[1], vals[2], vals[3] != 0.0, vals[4] != 0.0, &mut cur);
+                    pos = end;
+                    ctrl = None;
+                }
+                _ => break,
+            }
+        }
+        finish(&mut cur, false, &mut out);
+        out
+    }
+
+    enum Tok {
+        Cmd(char),
+        Num(f32),
+    }
+
+    fn tokens(d: &str) -> Vec<Tok> {
+        let b = d.as_bytes();
+        let mut out = Vec::new();
+        let mut i = 0;
+        while i < b.len() {
+            let c = b[i] as char;
+            if c.is_ascii_alphabetic() {
+                out.push(Tok::Cmd(c));
+                i += 1;
+            } else if c == '-' || c == '.' || c.is_ascii_digit() {
+                let start = i;
+                i += 1;
+                let mut dot = c == '.';
+                while i < b.len() {
+                    let ch = b[i] as char;
+                    if ch.is_ascii_digit() {
+                        i += 1;
+                    } else if ch == '.' && !dot {
+                        dot = true;
+                        i += 1;
+                    } else {
+                        break;
+                    }
+                }
+                if let Ok(v) = d[start..i].parse() {
+                    out.push(Tok::Num(v));
+                }
+            } else {
+                i += 1;
+            }
+        }
+        out
+    }
+
+    /// Points along an SVG elliptical arc from `a` to `b` (endpoint form), appended to `out`.
+    #[allow(clippy::too_many_arguments)]
+    fn arc_points(a: Pos2, b: Pos2, rx: f32, ry: f32, rot: f32, large: bool, sweep: bool, out: &mut Vec<Pos2>) {
+        let (mut rx, mut ry) = (rx.abs(), ry.abs());
+        if rx < 1e-4 || ry < 1e-4 || a == b {
+            out.push(b);
+            return;
+        }
+        let phi = rot.to_radians();
+        let (cs, sn) = (phi.cos(), phi.sin());
+        let d = (a - b) / 2.0;
+        let x1 = cs * d.x + sn * d.y;
+        let y1 = -sn * d.x + cs * d.y;
+        let lambda = (x1 * x1) / (rx * rx) + (y1 * y1) / (ry * ry);
+        if lambda > 1.0 {
+            rx *= lambda.sqrt();
+            ry *= lambda.sqrt();
+        }
+        let num = rx * rx * ry * ry - rx * rx * y1 * y1 - ry * ry * x1 * x1;
+        let den = rx * rx * y1 * y1 + ry * ry * x1 * x1;
+        let mut k = (num / den).max(0.0).sqrt();
+        if large == sweep {
+            k = -k;
+        }
+        let cx1 = k * rx * y1 / ry;
+        let cy1 = -k * ry * x1 / rx;
+        let m = (a.to_vec2() + b.to_vec2()) / 2.0;
+        let c = vec2(cs * cx1 - sn * cy1 + m.x, sn * cx1 + cs * cy1 + m.y);
+        let ang = |ux: f32, uy: f32| uy.atan2(ux);
+        let t1 = ang((x1 - cx1) / rx, (y1 - cy1) / ry);
+        let mut dt = ang((-x1 - cx1) / rx, (-y1 - cy1) / ry) - t1;
+        let tau = std::f32::consts::TAU;
+        if sweep && dt < 0.0 {
+            dt += tau;
+        } else if !sweep && dt > 0.0 {
+            dt -= tau;
+        }
+        let steps = ((dt.abs() / tau * 32.0).ceil() as usize).max(2);
+        for k in 1..=steps {
+            let t = t1 + dt * k as f32 / steps as f32;
+            let (x, y) = (rx * t.cos(), ry * t.sin());
+            out.push(pos2(cs * x - sn * y + c.x, sn * x + cs * y + c.y));
         }
     }
 }

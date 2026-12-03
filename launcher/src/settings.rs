@@ -26,6 +26,9 @@ pub struct Settings {
     /// Last window size in points at 100% scale; None until the window was closed once.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub window_size: Option<[f32; 2]>,
+    /// The Home banner's sky: `cycle`, `night`, or none for day.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sky: Option<String>,
     /// The see-through, blurred window background (Windows 11).
     #[serde(skip_serializing_if = "is_true")]
     pub glass: bool,
@@ -46,6 +49,7 @@ impl Default for Settings {
             ms_client_id: None,
             accent: None,
             window_size: None,
+            sky: None,
             glass: true,
             import_offered: false,
             extra: Map::new(),

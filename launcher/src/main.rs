@@ -3,6 +3,8 @@
 mod accounts;
 mod app;
 mod backdrop;
+mod catalog;
+mod sky;
 mod download;
 mod dpapi;
 mod hud_preview;
