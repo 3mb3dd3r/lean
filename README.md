@@ -50,6 +50,14 @@ cd launcher; cargo build --release
 
 `launcher\.cargo\config.toml` is machine-local and not committed. It puts the build output in `%LOCALAPPDATA%\lean-build\launcher-target` so several GB of Rust output stay out of OneDrive. Keep `Cargo.lock`: some crates are pinned on purpose, because newer versions need MinGW's `dlltool`, which the GNU toolchain doesn't include.
 
+Third-party notices:
+
+```powershell
+python tools\third_party_notices.py
+```
+
+This rewrites `THIRD-PARTY-NOTICES.txt`, which lists the open-source code inside `lean-launcher.exe` and `lean-client.jar` with each project's license text. Run it whenever `Cargo.lock` or the client's shaded jars change, and ship the file next to the exe in every release; the MIT, Apache, MPL and font licenses all require it. Crates that publish no license file get theirs from `tools\notices-extra\`. If the script stops on a new crate like that, add its license there.
+
 ## Running
 
 Put `lean-client.jar` next to `lean-launcher.exe`, or point `LEAN_CLIENT_JAR` at the built jar, then start the launcher. Play needs a signed-in Microsoft account that owns Minecraft (see below); there is no offline account. The first Play downloads about 260 MB into `%APPDATA%\.lean`: Java 8, Minecraft 1.7.10, libraries and assets.
